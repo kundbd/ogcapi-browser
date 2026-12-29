@@ -11,6 +11,7 @@ import { checkedAgainst } from '../validation/checkedAgainst';
 import { causesOf } from '../validation/causes';
 import { COMMON1, EDR, EDR11, EDR12, FEATURES1, MAPS1 } from '../standards';
 import meteogate from './__fixtures__/meteogate-climate.json';
+import vedur from '../validation/__fixtures__/vedur-collection-10min.json';
 
 const MG = 'https://api.meteogate.eu/eu-eumetnet-climate-observations/v1';
 type Responses = Record<string, unknown>;
@@ -62,7 +63,10 @@ describe('getCollections', () => {
   });
 
   it('counts a link the load worked around toward the service’s verdict where it’s a problem, and a note not', async () => {
-    serve(atRoot(meteogate as Responses, MG));
+    // Its collection with keywords, which it has none of: nothing found of its fields
+    const list = (meteogate as Responses)[`${MG}/collections?f=json`] as { collections: object[] };
+    const keyworded = { ...(meteogate as Responses), [`${MG}/collections?f=json`]: { ...list, collections: list.collections.map(each => ({ ...each, keywords: ['observations'] })) } };
+    serve(atRoot(keyworded, MG));
     const { validation } = await getCollections(MG);
     // Every section passes, and the landing page links its conformance as data, an error in no section
     const sections = [validation.landingPageValidation, validation.collectionsValidation, validation.conformanceValidation];
@@ -72,7 +76,7 @@ describe('getCollections', () => {
 
     // The list linked twice as data, with a conformance link: a note of what the app did, which leaves it valid
     const landing = { links: [{ rel: 'data', href: `${MG}/collections` }, { rel: 'data', href: `${MG}/collections/` }, { rel: 'conformance', href: `${MG}/conformance` }] };
-    serve({ ...(meteogate as Responses), [`${MG}/?f=json`]: landing });
+    serve({ ...keyworded, [`${MG}/?f=json`]: landing });
     const noted = await getCollections(MG);
     expect(noted.validation.errors?.find(error => error.title === 'Multiple data links')?.severity).toBe('info');
     const all = [noted.validation.landingPageValidation, noted.validation.collectionsValidation, noted.validation.conformanceValidation];
@@ -99,10 +103,54 @@ describe('getCollections', () => {
       const found = validation.errors?.filter(error => error.schema === schema && error.section === 'Collections') ?? [];
       expect(found.length, version).toBeGreaterThan(0);
       expect(found.every(error => error.rule === rule), version).toBe(true);
-      // As the collection's Checks show them
-      expect(validation.collectionErrors?.one?.every(error => error.rule === rule), version).toBe(true);
+      // As the collection's Checks show them, beside its field checks' own
+      expect(validation.collectionErrors?.one?.filter(error => error.schema === schema).every(error => error.rule === rule), version).toBe(true);
       vi.restoreAllMocks();
     }
+  });
+
+  it('checks each entry’s fields on the list in hand, after its schemas, saying each fault once and asking for nothing more', async () => {
+    const API = 'https://edr12.example/edr';
+    const get = serve({
+      [`${API}/?f=json`]: { links: [{ rel: 'data', href: `${API}/collections` }, { rel: 'conformance', href: `${API}/conformance` }] },
+      [`${API}/conformance?f=json`]: { conformsTo: ['https://www.opengis.net/spec/ogcapi-edr-1/1.2/conf/core'] },
+      [`${API}/collections?f=json`]: { links: [], collections: [{ id: 'one', links: [] }] },
+    });
+    const { validation } = await getCollections(API);
+    // Never its own document, /collections/one
+    expect(get.mock.calls.map(([url]) => url)).toEqual([`${API}/?f=json`, `${API}/conformance?f=json`, `${API}/collections?f=json`]);
+    const fields = (validation.errors ?? []).filter(error => error.check?.startsWith('fields.'));
+    // What the schema didn't find: the SHOULDs. What it found missing (extent, crs, …) is its, once
+    expect(fields.map(error => [error.title, error.severity, error.path, error.collectionId])).toEqual([
+      ['No title', 'warning', '/collections/0', 'one'], ['No description', 'warning', '/collections/0', 'one'], ['No keywords', 'warning', '/collections/0', 'one'],
+    ]);
+    expect(validation.errors?.filter(error => error.member === 'extent' || error.check === 'fields.extent').map(error => error.check)).toEqual(['schema.required']);
+    // In the list's section, after its schema's findings, and in the collection's entry, as its row counts it
+    const list = validation.collectionsValidation!.errors!;
+    expect(list.slice(-3)).toEqual(fields);
+    expect(validation.collectionErrors?.one?.slice(-3)).toEqual(fields);
+    expect(causesOf(validation.errors).filter(cause => cause.check?.startsWith('fields.')).map(cause => cause.document)).toEqual(['collectionEntry', 'collectionEntry', 'collectionEntry']);
+  });
+
+  // Vedur's 10min, which its schema passes, given keywords: the list's only fault is the second's missing description
+  it('checks every entry’s fields, not only the first, and a fault they find makes the list not valid', async () => {
+    const API = 'https://edr11.example/edr';
+    const one = { ...vedur, keywords: ['weather'] };
+    const { description: _description, ...two } = { ...one, id: 'two' };
+    serve({
+      [`${API}/?f=json`]: { links: [{ rel: 'data', href: `${API}/collections` }, { rel: 'conformance', href: `${API}/conformance` }] },
+      [`${API}/conformance?f=json`]: { conformsTo: ['http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/core'] },
+      [`${API}/collections?f=json`]: { links: [{ rel: 'self', href: `${API}/collections` }], collections: [one, two] },
+    });
+    const { validation } = await getCollections(API);
+    const list = validation.collectionsValidation!;
+    expect(list.errors?.filter(error => !error.check?.startsWith('fields.') && (error.severity ?? 'error') !== 'info' && error.severity !== 'pass')).toEqual([]);
+    expect(list.errors?.filter(error => error.check?.startsWith('fields.')).map(error => [error.title, error.path, error.collectionId]))
+      .toEqual([['No description', '/collections/1', 'two']]);
+    // In the second's entry, as its row counts it, and nothing of the fields in the first's
+    expect(validation.collectionErrors?.two?.filter(error => error.check?.startsWith('fields.')).map(error => error.title)).toEqual(['No description']);
+    expect(validation.collectionErrors?.[vedur.id]?.some(error => error.check?.startsWith('fields.')) ?? false).toBe(false);
+    expect(list.isValid).toBe(false);
   });
 
   it('says which declared class it couldn’t read, with the conformance findings (KNMI’s Common Part 1 core)', async () => {
