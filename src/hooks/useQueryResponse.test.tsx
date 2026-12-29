@@ -244,6 +244,20 @@ describe('useQueryResponse: a stored response opened from a check', () => {
     expect(render().pane).toMatchObject({ isLoading: false, sentAt: null, cancelledAfterMs: null, data: FEATURES, url: STORED });
   });
 
+  it('asks the pane for the tab a check names, each time, and for none where it names none', () => {
+    render();
+    open({ url: STORED, data: FEATURES });
+    expect(render().pane.requestedTab).toBeNull();
+    open({ url: STORED, data: FEATURES, errors: [{ message: 'm', path: '/a' }], scrollToPath: '/a', tab: 'raw' });
+    const first = render().pane.requestedTab;
+    expect(first).toEqual({ tab: 'raw' });
+    expect(render().pane).toMatchObject({ scrollToPath: '/a', validationErrors: [{ message: 'm', path: '/a' }] });
+    // The same tab asked again is a new request, as the reader may have left it since
+    open({ url: STORED, data: FEATURES, tab: 'raw' });
+    expect(render().pane.requestedTab).toEqual({ tab: 'raw' });
+    expect(render().pane.requestedTab).not.toBe(first);
+  });
+
   it('says nothing more of a cancelled request', () => {
     later();
     void render().fetchQuery(POSITION);
@@ -251,5 +265,67 @@ describe('useQueryResponse: a stored response opened from a check', () => {
     expect(render().pane.cancelledAfterMs).not.toBeNull();
     open({ url: STORED, data: FEATURES });
     expect(render().pane).toMatchObject({ isLoading: false, cancelledAfterMs: null, data: FEATURES, url: STORED, onRetry: undefined });
+  });
+});
+
+describe('useQueryResponse: another API loaded', () => {
+  const STORED = 'https://example.test/collections/c';
+  const cleared = () => document.dispatchEvent(new Event('api-cleared'));
+  beforeEach(() => {
+    vi.stubGlobal('document', new EventTarget());
+    hooks.effects = true;
+    render();
+  });
+  const NOTHING = {
+    url: '', data: null, imageUrl: null, image: null, contentType: null, response: null, isLoading: false, sentAt: null, cancelledAfterMs: null,
+    error: null, onRetry: undefined, validationErrors: [], validationSchemaName: null, validationSchemaRule: null, scrollToPath: undefined, requestedTab: null,
+  };
+
+  it('forgets a response sent from the request line, and what was found in it', async () => {
+    around.validate = async () => ({ matched: true, schemaName: 'GeoJSON', errors: [{ message: 'm', path: '/features' }] });
+    around.respond = () => json(FEATURES);
+    await render().fetchQuery(POSITION);
+    expect(render().pane).toMatchObject({ url: POSITION, data: FEATURES, validationSchemaName: 'GeoJSON' });
+    cleared();
+    expect(render().pane).toMatchObject(NOTHING);
+  });
+
+  it('forgets a cause’s document opened in Raw, its places marked and the tab it asked for', () => {
+    document.dispatchEvent(new CustomEvent('open-validation-response', {
+      detail: { url: STORED, data: FEATURES, errors: [{ message: 'm', path: '/a' }], scrollToPath: '/a', tab: 'raw' },
+    }));
+    expect(render().pane).toMatchObject({ url: STORED, scrollToPath: '/a', requestedTab: { tab: 'raw' } });
+    cleared();
+    expect(render().pane).toMatchObject(NOTHING);
+  });
+
+  it('forgets an image, and lets its URL go', async () => {
+    await send('image/png', PNG);
+    expect(render().pane.imageUrl).not.toBeNull();
+    cleared();
+    expect(render().pane).toMatchObject(NOTHING);
+    expect(revoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a request on its way, and shows nothing of its answer when it comes', async () => {
+    const answer = later();
+    const sent = render().fetchQuery(POSITION);
+    render();
+    cleared();
+    expect(around.sent[0].signal.aborted).toBe(true);
+    answer.give(json(FEATURES));
+    await sent;
+    await settled();
+    expect(render().pane).toMatchObject(NOTHING);
+  });
+
+  it('keeps a request of the next API, sent after it, as a request of another API sent from the request line is', async () => {
+    later();
+    cleared();
+    void render().fetchQuery(POSITION);
+    // Nothing of the clearing comes after
+    await settled();
+    expect(around.sent[0].signal.aborted).toBe(false);
+    expect(render().pane).toMatchObject({ url: POSITION, isLoading: true });
   });
 });
