@@ -444,11 +444,11 @@ describe('ResponsePane', () => {
 
   describe('a binary response', () => {
     it('opens a NetCDF cube response on Data with the Binary response view, Download link, and no Raw tab', () => {
-      const cubeUrl = 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/cube?bbox=-2,50,2,52';
+      const cubeUrl = 'https://example.test/edr/collections/forecast/cube?bbox=-2,50,2,52';
       const html = render({
         url: cubeUrl,
         contentType: 'application/x-netcdf',
-        binary: { url: 'blob:nc', filename: 'global-10km-cube.nc', mediaType: 'application/x-netcdf', format: 'NetCDF', sizeBytes: 4096 },
+        binary: { url: 'blob:nc', filename: 'forecast-cube.nc', format: 'NetCDF' },
         response: {
           ...OK,
           sizeBytes: 4096,
@@ -465,7 +465,7 @@ describe('ResponsePane', () => {
       expect(words(html)).toContain('Size 4.1 KB (4096 B)');
       expect(words(html)).toContain('x-request-id abc');
       expect(html).toContain('href="blob:nc"');
-      expect(html).toContain('download="global-10km-cube.nc"');
+      expect(html).toContain('download="forecast-cube.nc"');
       expect(html).toContain('>Download<');
       expect(html).not.toContain('<img');
       expect(html).not.toContain('The response has no body.');
@@ -473,11 +473,11 @@ describe('ResponsePane', () => {
     });
 
     it('opens a GeoTIFF items response on the Binary response view instead of an unreadable <img>', () => {
-      const itemUrl = 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/items/item-1';
+      const itemUrl = 'https://example.test/edr/collections/land-cover/items?f=GeoTiff';
       const html = render({
         url: itemUrl,
         contentType: 'image/tiff; application=geotiff',
-        binary: { url: 'blob:tif', filename: 'global-10km-item-1.tif', mediaType: 'image/tiff', format: 'GeoTIFF', sizeBytes: 12000 },
+        binary: { url: 'blob:tif', filename: 'land-cover-items.tif', format: 'GeoTIFF' },
         response: {
           ...OK,
           sizeBytes: 12000,
@@ -490,7 +490,7 @@ describe('ResponsePane', () => {
       expect(selectedTab(html)).toBe('Data');
       expect(words(html)).toContain('Format GeoTIFF');
       expect(html).toContain('href="blob:tif"');
-      expect(html).toContain('download="global-10km-item-1.tif"');
+      expect(html).toContain('download="land-cover-items.tif"');
       expect(html).not.toContain('<img');
     });
 
@@ -499,7 +499,7 @@ describe('ResponsePane', () => {
       const html = render({
         url: mapUrl,
         contentType: 'image/tiff',
-        binary: { url: 'blob:map-tif', filename: 'ecmwf-map.tif', mediaType: 'image/tiff', format: 'TIFF', sizeBytes: 8192 },
+        binary: { url: 'blob:map-tif', filename: 'ecmwf-map.tif', format: 'TIFF' },
         response: {
           ...OK,
           sizeBytes: 8192,

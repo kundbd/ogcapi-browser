@@ -7,7 +7,7 @@ import { useGeoJsonLayers } from '../contexts/GeoJsonLayerContext';
 import { useMapInteraction } from '../contexts/MapInteractionContext';
 import { useService } from '../contexts/ServiceContext';
 import { locationsSchemaOf, validateQueryResponse } from '../locations/locationsList';
-import { buildBinaryResponse, isBinaryResponse, isRenderableImageType, releaseBinaryUrl, type BinaryResponse } from '../query/binaryResponse';
+import { buildBinaryResponse, isBinaryResponse, isRenderableImageType, type BinaryResponse } from '../query/binaryResponse';
 import { imageUrlOf, releaseImageUrl } from '../query/imageUrl';
 import { notAnImage, readImageBytes, type ImageBytes } from '../query/mapResponse';
 import type { QueryResultValidation } from '../QueryResultValidator';
@@ -30,11 +30,11 @@ export function useQueryResponse(showResponse: () => void) {
 
   const [data, setData] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const imageUrlRef = useRef<string | null>(null);
+  // A response owns at most one URL, for an image or a download.
+  const mediaUrlRef = useRef<string | null>(null);
   // What an image's bytes say: its format and size from its header, and what it starts with
   const [image, setImage] = useState<ImageBytes | null>(null);
   const [binary, setBinary] = useState<BinaryResponse | null>(null);
-  const binaryUrlRef = useRef<string | null>(null);
   const [contentType, setContentType] = useState<string | null>(null);
   // Status, time, size and headers of what was fetched; null for a stored copy, which has none of them
   const [response, setResponse] = useState<ResponseDetails | null>(null);
@@ -54,22 +54,19 @@ export function useQueryResponse(showResponse: () => void) {
   // A tab a stored response asked to be shown in, as Raw for a cause's places: a new one each time it's asked
   const [requestedTab, setRequestedTab] = useState<{ tab: ResponseTab } | null>(null);
 
-  // Release the image URL of a previous response
-  const releaseImage = useCallback(() => {
-    if (imageUrlRef.current) {
-      releaseImageUrl(imageUrlRef.current);
-      imageUrlRef.current = null;
-    }
+  const releaseMedia = useCallback(() => {
+    if (mediaUrlRef.current) releaseImageUrl(mediaUrlRef.current);
+    mediaUrlRef.current = null;
     setImageUrl(null);
+    setImage(null);
+    setBinary(null);
   }, []);
 
-  // Release the download blob URL of a previous binary response
-  const releaseBinary = useCallback(() => {
-    if (binaryUrlRef.current) {
-      releaseBinaryUrl(binaryUrlRef.current);
-      binaryUrlRef.current = null;
-    }
-    setBinary(null);
+  // Hiding the pane keeps the response. Unmounting its owner ends the request and releases the URL.
+  useEffect(() => () => {
+    fetchControllerRef.current?.abort();
+    fetchControllerRef.current = null;
+    if (mediaUrlRef.current) releaseImageUrl(mediaUrlRef.current);
   }, []);
 
   // Listen for validation error clicks to open API response viewer with stored data
@@ -81,8 +78,7 @@ export function useQueryResponse(showResponse: () => void) {
       // Replaces whatever the pane had, so a fetch still on its way mustn't arrive over it
       fetchControllerRef.current?.abort();
       fetchControllerRef.current = null;
-      releaseImage();
-      releaseBinary();
+      releaseMedia();
       showResponseLocation(null);
       showResponse();
       setSentAt(null);
@@ -105,10 +101,8 @@ export function useQueryResponse(showResponse: () => void) {
     const handleApiCleared = () => {
       fetchControllerRef.current?.abort();
       fetchControllerRef.current = null;
-      releaseImage();
-      releaseBinary();
+      releaseMedia();
       showResponseLocation(null);
-      setImage(null);
       setSentAt(null);
       setCancelledAfterMs(null);
       setError(null);
@@ -129,7 +123,7 @@ export function useQueryResponse(showResponse: () => void) {
       document.removeEventListener('open-validation-response', handleOpenValidationResponse);
       document.removeEventListener('api-cleared', handleApiCleared);
     };
-  }, [releaseImage, releaseBinary, showResponse, showResponseLocation]);
+  }, [releaseMedia, showResponse, showResponseLocation]);
 
   // Fetches a query into the response pane, with the Accept it asks for, if any
   const fetchQuery = useCallback(async (requestUrl: string, accept: string | null = null) => {
@@ -151,8 +145,7 @@ export function useQueryResponse(showResponse: () => void) {
     setData(null);
     setContentType(null);
     setResponse(null);
-    releaseImage();
-    releaseBinary();
+    releaseMedia();
     showResponseLocation(null);
 
     try {
@@ -163,28 +156,27 @@ export function useQueryResponse(showResponse: () => void) {
       setResponse(details);
       setContentType(responseType);
 
-      const failure = httpFailure(status, body);
+      // Keep a readable error on Raw, but don't decode a binary error body to look for a message.
+      const download = isBinaryResponse(responseType, body, status);
+      const failure = httpFailure(status, download ? null : body);
       if (failure) setError(failure);
 
-      // A browser-renderable image response (PNG, JPEG, WebP, GIF, AVIF, BMP, SVG, ICO), for the pane's <img>
-      // and the map: a raster as a blob: URL, anything else as a data: URL (imageUrlOf says why).
-      // Non-renderable image types such as GeoTIFF (image/tiff) fall through to the binary download path below.
+      if (download) {
+        const file = buildBinaryResponse({ body, contentType: responseType, headers: details.headers, url: requestUrl });
+        mediaUrlRef.current = file.url;
+        setBinary(file);
+        return;
+      }
+
+      // An image the pane and map can show: a raster as a blob: URL, anything else as a data: URL (imageUrlOf says why)
       if (isRenderableImageType(responseType)) {
         const shownFrom = imageUrlOf(body, responseType);
-        imageUrlRef.current = shownFrom;
+        mediaUrlRef.current = shownFrom;
         setImageUrl(shownFrom);
         const bytes = readImageBytes(new Uint8Array(body, 0, Math.min(body.byteLength, 64 * 1024)));
         setImage(bytes);
         // Bytes that aren't the image their type says, such as a server's JSON error sent as image/png: Raw shows them
         if (notAnImage(responseType, bytes)) setData(new TextDecoder('utf-8').decode(body));
-        return;
-      }
-
-      // Binary response (NetCDF, GRIB2, GeoTIFF, application/octet-stream, etc.): keep bytes intact for download
-      if (isBinaryResponse(responseType, body, status)) {
-        const binaryResponse = buildBinaryResponse({ body, contentType: responseType, headers: details.headers, url: requestUrl });
-        binaryUrlRef.current = binaryResponse.url;
-        setBinary(binaryResponse);
         return;
       }
 
@@ -267,7 +259,7 @@ export function useQueryResponse(showResponse: () => void) {
         setSentAt(null);
       }
     }
-  }, [getAuthCredentials, setGeoJsonLayers, showResponse, releaseImage, releaseBinary, showResponseLocation, apiUrl, conformsTo]);
+  }, [getAuthCredentials, setGeoJsonLayers, showResponse, releaseMedia, showResponseLocation, apiUrl, conformsTo]);
 
   // The pane's Try again: the request that failed or was cancelled, even if the query builder has moved on
   const retry = useCallback(() => {
@@ -283,12 +275,11 @@ export function useQueryResponse(showResponse: () => void) {
     setSentAt(null);
     setCancelledAfterMs(Date.now() - sentAt);
     // An answer being checked has its body and details set already
-    releaseImage();
-    releaseBinary();
+    releaseMedia();
     setData(null);
     setContentType(null);
     setResponse(null);
-  }, [sentAt, releaseImage, releaseBinary]);
+  }, [sentAt, releaseMedia]);
 
   return {
     fetchQuery,

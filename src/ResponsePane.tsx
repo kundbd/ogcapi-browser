@@ -73,11 +73,11 @@ interface ResponsePaneProps {
   open: boolean;
   onClose: () => void;
   data: string | null;
-  // For image/* responses: a blob: or data: URL the pane renders via <img>. data stays null in that case.
+  // For image previews: a blob: or data: URL the pane renders via <img>. data stays null in that case.
   imageUrl?: string | null;
   // What the image's bytes say: its format, size and what it starts with
   image?: ImageBytes | null;
-  // For binary responses (NetCDF, GRIB2, GeoTIFF, octet-stream, etc.): download blob and metadata
+  // A file to download in Data, in place of a preview
   binary?: BinaryResponse | null;
   contentType: string | null;
   // Null without a response (a network failure) and for a stored response, which wasn't sent just now
@@ -454,8 +454,8 @@ const ResponsePane: React.FC<ResponsePaneProps> = ({
           <ResponseImage imageUrl={imageUrl} image={image} contentType={contentType ?? ''} reading={mapReading} />
         )}
 
-        {!isLoading && tab === 'data' && binary && !imageUrl && (
-          <ResponseBinary binary={binary} contentType={contentType ?? ''} headers={response?.headers ?? []} />
+        {!isLoading && tab === 'data' && binary && response && (
+          <ResponseBinary binary={binary} response={response} />
         )}
 
         {!isLoading && tab === 'data' && coverage && (

@@ -1,3 +1,4 @@
+import { resolveObjectURL } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ApiResponse } from '../api/sendRequest';
@@ -21,8 +22,7 @@ vi.mock('../locations/locationsList', async importOriginal => {
   const actual = await importOriginal<typeof import('../locations/locationsList')>();
   return { ...actual, validateQueryResponse: (...args: Parameters<typeof actual.validateQueryResponse>) => around.validate?.() ?? actual.validateQueryResponse(...args) };
 });
-// The hook's state, kept from one render to the next. Its one effect, a listener on the document, runs only where a test
-// gives it a document
+// The hook's state, kept from one render to the next. Effects run only when a test gives it a document.
 const store = vi.hoisted(() => ({ slots: [] as unknown[], next: 0 }));
 const hooks = vi.hoisted(() => ({ effects: false }));
 vi.mock('react', async importOriginal => (await import('./storedHooks')).storedHooks(await importOriginal(), store, hooks));
@@ -37,8 +37,8 @@ const NETCDF = new Uint8Array([0x43, 0x44, 0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0
 const GEOTIFF = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0xff, 0xfe]);
 const GRIB2 = new Uint8Array([0x47, 0x52, 0x49, 0x42, 0x00, 0x00, 0x00, 0x02, 0xff, 0xfe]);
 const POSITION = 'https://example.test/collections/c/position?coords=POINT(1%202)';
-const CUBE = 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/cube?bbox=-2,50,2,52';
-const ITEM = 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/items/item-1';
+const CUBE = 'https://example.test/edr/collections/global-10km/cube?bbox=-2,50,2,52';
+const ITEM = 'https://example.test/edr/collections/global-10km/items/item-1';
 const FEATURES = '{"type":"FeatureCollection","features":[]}';
 
 const answer = (contentType: string, body: Uint8Array): ApiResponse => ({
@@ -83,6 +83,7 @@ beforeEach(() => {
   revoked = vi.spyOn(URL, 'revokeObjectURL');
 });
 afterEach(() => {
+  for (const { value } of created.mock.results) if (typeof value === 'string') URL.revokeObjectURL(value);
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -118,52 +119,62 @@ describe('useQueryResponse: the URL an image is shown from', () => {
 
 describe('useQueryResponse: binary responses (NetCDF, GRIB2, GeoTIFF)', () => {
   it('keeps NetCDF, GRIB2, and GeoTIFF intact as application/octet-stream blobs instead of decoding text or <img>', async () => {
-    around.respond = () => answer('application/x-netcdf', NETCDF);
-    await render().fetchQuery(CUBE);
-    const netcdf = render().pane;
-    expect(netcdf.data).toBeNull();
-    expect(netcdf.imageUrl).toBeNull();
-    expect(netcdf.binary).toMatchObject({
-      filename: 'global-10km-cube.nc',
-      mediaType: 'application/x-netcdf',
-      format: 'NetCDF',
-      sizeBytes: NETCDF.byteLength,
-    });
-    expect(netcdf.binary?.url.startsWith('blob:')).toBe(true);
-    expect((created.mock.calls[0][0] as Blob).type).toBe('application/octet-stream');
+    const cases = [
+      [CUBE, 'application/x-netcdf', NETCDF, 'global-10km-cube.nc', 'NetCDF'],
+      [ITEM, 'image/tiff; application=geotiff', GEOTIFF, 'global-10km-item-1.tif', 'GeoTIFF'],
+      [CUBE, 'application/grib', GRIB2, 'global-10km-cube.grib2', 'GRIB2'],
+      [CUBE, 'application/octet-stream', new Uint8Array([1, 2, 3, 4]), 'global-10km-cube.bin', null],
+    ] as const;
+    const previous: string[] = [];
+    for (const [url, contentType, bytes, filename, format] of cases) {
+      around.respond = () => answer(contentType, bytes);
+      await render().fetchQuery(url);
+      const { pane } = render();
+      expect(pane).toMatchObject({
+        data: null, imageUrl: null, image: null, contentType,
+        binary: { filename, format }, response: { sizeBytes: bytes.byteLength, contentType },
+      });
+      const href = pane.binary!.url;
+      expect(href.startsWith('blob:')).toBe(true);
+      const file = resolveObjectURL(href)!;
+      expect(file.type).toBe('application/octet-stream');
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+      expect(revoked.mock.calls).toEqual(previous.map(each => [each]));
+      previous.push(href);
+    }
+  });
 
-    around.respond = () => answer('image/tiff; application=geotiff', GEOTIFF);
-    await render().fetchQuery(ITEM);
-    const geotiff = render().pane;
-    expect(geotiff.data).toBeNull();
-    expect(geotiff.imageUrl).toBeNull();
-    expect(geotiff.binary).toMatchObject({
-      filename: 'global-10km-item-1.tif',
-      mediaType: 'image/tiff',
-      format: 'GeoTIFF',
-      sizeBytes: GEOTIFF.byteLength,
-    });
-    // Previous NetCDF blob URL was released
-    expect(revoked.mock.calls).toEqual([[netcdf.binary!.url]]);
+  it('does not let a late binary response replace a newer image, or its bytes survive the next download', async () => {
+    const late = later();
+    const first = render().fetchQuery(CUBE);
+    await send('image/png', PNG);
+    const png = render().pane.imageUrl;
+    late.give(answer('application/x-netcdf', NETCDF));
+    await first;
+    expect(render().pane).toMatchObject({ imageUrl: png, image: { format: 'PNG' }, binary: null });
+    expect(created).toHaveBeenCalledTimes(1);
 
-    around.respond = () => answer('application/grib', GRIB2);
-    await render().fetchQuery(CUBE);
-    expect(render().pane.binary).toMatchObject({
-      filename: 'global-10km-cube.grib2',
-      mediaType: 'application/grib',
-      format: 'GRIB2',
-      sizeBytes: GRIB2.byteLength,
-    });
-    expect(revoked.mock.calls).toEqual([[netcdf.binary!.url], [geotiff.binary!.url]]);
+    await send('image/tiff', GEOTIFF);
+    expect(render().pane).toMatchObject({ image: null, imageUrl: null, binary: { format: 'TIFF' } });
+    expect(revoked.mock.calls).toEqual([[png]]);
+  });
 
-    around.respond = () => answer('application/octet-stream', new Uint8Array([0x01, 0x02, 0x03, 0x04]));
+  it('quotes no binary bytes in an HTTP error, and releases the download even if the next request fails', async () => {
+    around.respond = () => ({ ...answer('application/octet-stream', new Uint8Array([255, 254, 253])), status: 500 });
     await render().fetchQuery(CUBE);
-    expect(render().pane.binary).toMatchObject({
-      filename: 'global-10km-cube.bin',
-      mediaType: 'application/octet-stream',
-      format: null,
-      sizeBytes: 4,
-    });
+    const { binary, error, onRetry } = render().pane;
+    expect(error).toBe('Server error (500). The API returned an internal error.');
+    expect(onRetry).toBeDefined();
+    expect(binary).not.toBeNull();
+    const next = later();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const request = render().fetchQuery(ITEM);
+    const offline = new Error('offline');
+    next.fail(offline);
+    await request;
+    expect(logged).toHaveBeenCalledWith('Error fetching data:', offline);
+    expect(render().pane).toMatchObject({ error: 'offline', binary: null, response: null });
+    expect(revoked.mock.calls).toEqual([[binary!.url]]);
   });
 
   it('does not create or leak a blob URL when a binary request is cancelled before arriving', async () => {
@@ -197,6 +208,36 @@ describe('useQueryResponse: binary responses (NetCDF, GRIB2, GeoTIFF)', () => {
     await render().fetchQuery(CUBE);
     expect(render().pane.binary).toBeNull();
     expect(render().pane.data).toBe('');
+  });
+});
+
+describe('useQueryResponse: unmounting', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', new EventTarget());
+    hooks.effects = true;
+  });
+  const unmount = () => {
+    for (const effect of store.slots as { cleanup?: () => void }[]) effect.cleanup?.();
+    store.slots = [];
+  };
+
+  it('revokes the active download on unmount, but keeps it across renders', async () => {
+    await send('application/netcdf', NETCDF);
+    const url = render().pane.binary!.url;
+    expect(resolveObjectURL(url)).toBeDefined();
+    unmount();
+    expect(resolveObjectURL(url)).toBeUndefined();
+    expect(revoked.mock.calls).toEqual([[url]]);
+  });
+
+  it('aborts a pending request, so an answer after unmount cannot leave a blob behind', async () => {
+    const late = later();
+    const sending = render().fetchQuery(CUBE);
+    unmount();
+    expect(around.sent[0].signal.aborted).toBe(true);
+    late.give(answer('application/x-netcdf', NETCDF));
+    await sending;
+    expect(created).not.toHaveBeenCalled();
   });
 });
 

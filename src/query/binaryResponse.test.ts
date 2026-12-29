@@ -1,7 +1,6 @@
 import { resolveObjectURL } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  binaryUrlOf,
   buildBinaryResponse,
   describeBinaryFormat,
   downloadFilename,
@@ -9,9 +8,9 @@ import {
   isBinaryMediaType,
   isBinaryResponse,
   isRenderableImageType,
-  releaseBinaryUrl,
   sniffBinaryFormat,
 } from './binaryResponse';
+import { releaseImageUrl } from './imageUrl';
 
 const NETCDF_CLASSIC = new Uint8Array([0x43, 0x44, 0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xfe]);
 const HDF5_START = new Uint8Array([0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
@@ -37,80 +36,41 @@ const track = (url: string) => {
 };
 
 afterEach(() => {
-  made.splice(0).forEach(releaseBinaryUrl);
+  made.splice(0).forEach(releaseImageUrl);
   vi.restoreAllMocks();
 });
 
-describe('isRenderableImageType', () => {
+describe('routing a response by its media type', () => {
   it.each([
-    'image/png',
-    'image/jpeg',
-    'image/jpg',
-    'image/webp',
-    'image/gif',
-    'image/avif',
-    'image/bmp',
-    'image/svg+xml; charset=utf-8',
-    'image/x-icon',
-    'image/vnd.microsoft.icon',
+    'image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/avif', 'image/bmp',
+    'image/svg+xml; charset=utf-8', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/apng', 'image/jxl',
   ])('keeps %s on the inline image path', type => {
     expect(isRenderableImageType(type)).toBe(true);
+    expect(isBinaryResponse(type, buf(TIFF_LE), 200)).toBe(false);
   });
 
   it.each([
-    'image/tiff',
-    'image/tiff; application=geotiff',
-    'image/geotiff',
-    'image/jp2',
-    'application/x-netcdf',
-    'application/json',
-    '',
-  ])('does not treat %s as a browser-renderable image', type => {
+    'image/tiff', 'image/tiff; application=geotiff', 'image/geotiff', 'image/jp2', 'application/x-netcdf', 'application/json', '',
+  ])('does not try to preview %s as an image', type => {
     expect(isRenderableImageType(type)).toBe(false);
   });
-});
 
-describe('isBinaryMediaType', () => {
   it.each([
-    'application/x-netcdf',
-    'application/netcdf',
-    'application/x-netcdf4',
-    'application/grib',
-    'application/x-grib',
-    'application/grib2',
-    'application/bufr',
-    'image/tiff',
-    'image/tiff; application=geotiff',
-    'image/geotiff',
-    'application/octet-stream',
-    'application/geopackage+sqlite3',
-    'application/vnd.apache.parquet',
-    'application/flatgeobuf',
-    'application/zip',
-    'application/gzip',
-    'application/pdf',
-    'audio/mpeg',
-    'video/mp4',
-    'font/woff2',
-  ])('detects %s as binary', type => {
+    'application/x-netcdf', 'application/netcdf', 'application/x-netcdf4', 'application/grib', 'application/x-grib',
+    'application/grib2', 'application/x-grib2', 'application/bufr', 'image/tiff', 'image/tiff; application=geotiff',
+    'image/geotiff', 'application/octet-stream', 'application/geopackage+sqlite3', 'application/vnd.apache.parquet',
+    'application/flatgeobuf', 'application/zip', 'application/gzip', 'application/pdf', 'audio/mpeg', 'video/mp4', 'font/woff2',
+  ])('downloads %s, also with case and parameters', type => {
     expect(isBinaryMediaType(type)).toBe(true);
+    expect(isBinaryResponse(` ${type.toUpperCase()}; charset=binary`, buf(NETCDF_CLASSIC), 200)).toBe(true);
   });
 
   it.each([
-    'application/json',
-    'application/vnd.cov+json',
-    'application/prs.coverage+json',
-    'application/geo+json',
-    'application/xml',
-    'text/plain',
-    'text/csv; charset=utf-8',
-    'text/html',
-    'image/png',
-    'image/jpeg',
-    'image/svg+xml',
-    '',
+    'application/json', 'application/vnd.cov+json', 'application/prs.coverage+json', 'application/geo+json',
+    'application/xml', 'text/plain', 'text/csv; charset=utf-8', 'text/html', 'image/png', 'image/jpeg', 'image/svg+xml', '',
   ])('leaves %s off the binary media-type list', type => {
     expect(isBinaryMediaType(type)).toBe(false);
+    expect(isBinaryResponse(type, textBuf('GRIB data unavailable'), 200)).toBe(false);
   });
 });
 
@@ -139,6 +99,8 @@ describe('isBinaryResponse', () => {
     expect(isBinaryResponse('application/netcdf', buf(HDF5_START), 200)).toBe(true);
     expect(isBinaryResponse('application/grib', buf(GRIB2_START), 200)).toBe(true);
     expect(isBinaryResponse('image/tiff; application=geotiff', buf(TIFF_LE), 200)).toBe(true);
+    expect(isBinaryResponse('image/x-geotiff', buf(TIFF_LE), 200)).toBe(true);
+    expect(isBinaryResponse('application/x-geotiff', buf(TIFF_BE), 200)).toBe(true);
     expect(isBinaryResponse('application/octet-stream', buf(new Uint8Array([1, 2, 3])), 200)).toBe(true);
   });
 
@@ -159,6 +121,17 @@ describe('isBinaryResponse', () => {
     expect(isBinaryResponse('application/x-netcdf', new ArrayBuffer(0), 500)).toBe(false);
     // Genuine binary bytes on an error status stay binary
     expect(isBinaryResponse('application/octet-stream', buf(NETCDF_CLASSIC), 500)).toBe(true);
+  });
+
+  it.each(['GRIB temperature', 'BUFR station report', 'PAR1,temperature\n1,2'])('keeps untyped text beginning with %s readable', text => {
+    expect(isBinaryResponse('', textBuf(text), 200)).toBe(false);
+    expect(isBinaryResponse('', textBuf(text), 500)).toBe(false);
+  });
+
+  it('offers no download for an empty response, including a successful one', () => {
+    for (const status of [200, 204, 205, 304, 400, 500]) {
+      expect(isBinaryResponse('image/tiff', new ArrayBuffer(0), status)).toBe(false);
+    }
   });
 
   it('handles UTF-8 multi-byte characters straddling the 8192-byte sniff boundary without false positives', () => {
@@ -186,6 +159,7 @@ describe('describeBinaryFormat', () => {
     expect(describeBinaryFormat('application/grib', ZIP_START, 'https://example.test/cube')).toEqual({ format: 'GRIB', extension: 'grib2' });
     expect(describeBinaryFormat('image/tiff; application=geotiff', TIFF_LE, 'https://example.test/items/1')).toEqual({ format: 'GeoTIFF', extension: 'tif' });
     expect(describeBinaryFormat('image/tiff', TIFF_LE, 'https://example.test/cube?f=GeoTIFF')).toEqual({ format: 'GeoTIFF', extension: 'tif' });
+    expect(describeBinaryFormat('image/tiff', TIFF_LE, 'https://example.test/map?f=NotGeoTIFF#?f=GeoTIFF').format).toBe('TIFF');
     expect(describeBinaryFormat('image/tiff', TIFF_LE, 'https://example.test/map')).toEqual({ format: 'TIFF', extension: 'tif' });
     expect(describeBinaryFormat('application/octet-stream', GRIB2_START, 'https://example.test/cube')).toEqual({ format: 'GRIB2', extension: 'grib2' });
     expect(describeBinaryFormat('application/octet-stream', new Uint8Array([0, 1, 2, 3]), 'https://example.test/cube')).toEqual({ format: null, extension: 'bin' });
@@ -216,21 +190,47 @@ describe('filenameFromDisposition', () => {
 describe('downloadFilename', () => {
   it('prefers Content-Disposition when exposed', () => {
     expect(downloadFilename({
-      url: 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/cube',
+      url: 'https://example.test/edr/collections/global-10km/cube',
       headers: [{ name: 'content-disposition', value: 'attachment; filename="mo-cube.nc"' }],
       extension: 'nc',
     })).toBe('mo-cube.nc');
   });
 
-  it('builds sensible names for EDR cube, items, and file URLs', () => {
+  it.each([
+    ['forecast', 'forecast.nc'], ['forecast.nc4', 'forecast.nc4'], ['forecast.txt', 'forecast.nc'],
+    ['forecast.exe', 'forecast.nc'], ['CON.nc', 'weather-cube.nc'], ['NUL', 'weather-cube.nc'],
+    ['CON .txt', 'weather-cube.nc'], ['LPT².tif', 'weather-cube.nc'],
+  ])('suggests a usable NetCDF filename when sent %s', (name, expected) => {
     expect(downloadFilename({
-      url: 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/cube?bbox=-2,50,2,52',
+      url: 'https://example.test/collections/weather/cube',
+      headers: [{ name: 'Content-Disposition', value: `attachment; filename="${name}"` }], extension: 'nc',
+    })).toBe(expected);
+  });
+
+  it('keeps the suffix within the filename limit even for a long UTF-8 name', () => {
+    const filename = downloadFilename({
+      url: 'https://example.test/', extension: 'tif',
+      headers: [{ name: 'content-disposition', value: `attachment; filename="${'🌡'.repeat(100)}.tif"` }],
+    });
+    expect(filename).toMatch(/^🌡+\.tif$/u);
+    expect(new TextEncoder().encode(filename).length).toBeLessThanOrEqual(255);
+  });
+
+  it('builds sensible names for EDR cube, items, and file URLs', () => {
+    for (const id of ['station.A', 'station.B', 'tile.v2']) {
+      expect(downloadFilename({
+        url: `https://example.test/collections/weather/items/${id}`, headers: [], extension: 'tif',
+      })).toBe(`weather-${id}.tif`);
+    }
+
+    expect(downloadFilename({
+      url: 'https://example.test/edr/collections/global-10km/cube?bbox=-2,50,2,52',
       headers: [],
       extension: 'nc',
     })).toBe('global-10km-cube.nc');
 
     expect(downloadFilename({
-      url: 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/items/item-42',
+      url: 'https://example.test/edr/collections/global-10km/items/item-42',
       headers: [],
       extension: 'tif',
     })).toBe('global-10km-item-42.tif');
@@ -249,38 +249,37 @@ describe('downloadFilename', () => {
   });
 });
 
-describe('binaryUrlOf and buildBinaryResponse', () => {
+describe('buildBinaryResponse', () => {
   it('creates an application/octet-stream blob URL holding the exact bytes and releases it cleanly', async () => {
     const built = buildBinaryResponse({
       body: buf(NETCDF_CLASSIC),
       contentType: 'application/x-netcdf',
       headers: [{ name: 'content-type', value: 'application/x-netcdf' }],
-      url: 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/cube',
+      url: 'https://example.test/edr/collections/global-10km/cube',
     });
     track(built.url);
 
     expect(built.url.startsWith('blob:')).toBe(true);
     expect(built.filename).toBe('global-10km-cube.nc');
-    expect(built.mediaType).toBe('application/x-netcdf');
     expect(built.format).toBe('NetCDF');
-    expect(built.sizeBytes).toBe(NETCDF_CLASSIC.byteLength);
+    expect(resolveObjectURL(built.url)!.size).toBe(NETCDF_CLASSIC.byteLength);
 
     const blob = resolveObjectURL(built.url)!;
     expect(blob.type).toBe('application/octet-stream');
     expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([...NETCDF_CLASSIC]);
 
-    releaseBinaryUrl(built.url);
+    releaseImageUrl(built.url);
     expect(resolveObjectURL(built.url)).toBeUndefined();
   });
 
-  it('leaves non-blob URLs untouched in releaseBinaryUrl', () => {
+  it('leaves non-blob URLs untouched in releaseImageUrl', () => {
     const revoked = vi.spyOn(URL, 'revokeObjectURL');
-    releaseBinaryUrl('data:application/octet-stream;base64,AA==');
+    releaseImageUrl('data:application/octet-stream;base64,AA==');
     expect(revoked).not.toHaveBeenCalled();
   });
 
   it('always uses application/octet-stream on the blob regardless of server media type', () => {
-    const url = track(binaryUrlOf(buf(TIFF_LE)));
+    const url = track(buildBinaryResponse({ body: buf(TIFF_LE), contentType: 'image/tiff', headers: [], url: 'https://example.test/map' }).url);
     expect(resolveObjectURL(url)!.type).toBe('application/octet-stream');
   });
 });

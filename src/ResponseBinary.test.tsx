@@ -7,9 +7,7 @@ import type { BinaryResponse } from './query/binaryResponse';
 const NETCDF: BinaryResponse = {
   url: 'blob:netcdf-1',
   filename: 'global-10km-cube.nc',
-  mediaType: 'application/x-netcdf',
   format: 'NetCDF',
-  sizeBytes: 24576,
 };
 
 describe('ResponseBinary', () => {
@@ -17,11 +15,14 @@ describe('ResponseBinary', () => {
     const html = renderToStaticMarkup(
       <ResponseBinary
         binary={NETCDF}
-        contentType="application/x-netcdf"
-        headers={[
-          { name: 'content-disposition', value: 'attachment; filename="global-10km-cube.nc"' },
-          { name: 'content-type', value: 'application/x-netcdf' },
-        ]}
+        response={{
+          contentType: 'application/x-netcdf',
+          sizeBytes: 24576,
+          headers: [
+            { name: 'content-disposition', value: 'attachment; filename="global-10km-cube.nc"' },
+            { name: 'content-type', value: 'application/x-netcdf' },
+          ],
+        }}
       />,
     );
 
@@ -40,9 +41,8 @@ describe('ResponseBinary', () => {
   it('omits Format when unrecognized, shows None for missing Content-Type, and omits Headers when empty', () => {
     const html = renderToStaticMarkup(
       <ResponseBinary
-        binary={{ url: 'blob:bin-1', filename: 'response.bin', mediaType: '', format: null, sizeBytes: 12 }}
-        contentType=""
-        headers={[]}
+        binary={{ url: 'blob:bin-1', filename: 'response.bin', format: null }}
+        response={{ contentType: '', sizeBytes: 12, headers: [] }}
       />,
     );
 
