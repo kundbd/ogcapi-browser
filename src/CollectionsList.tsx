@@ -16,6 +16,9 @@ import { useOpenCollection } from './contexts/OpenCollectionContext';
 import { usePanes } from './contexts/PanesContext';
 import { useValidation } from './contexts/ValidationContext';
 import { alertSeverity, entryChecks, entrySummary, type EntryChecks } from './validation/severity';
+import { causesOf } from './validation/causes';
+import { causeMessage, causeTitle } from './validation/causeText';
+import { loadFailed } from './overview/apiResources';
 import RuleLinks from './RuleLinks';
 
 interface CollectionListItemHeaderProps {
@@ -73,6 +76,8 @@ const CollectionsList = () => {
   const { openCollection, closeCollection } = useOpenCollection();
 
   const openIndex = selectedCollection ? collections.indexOf(selectedCollection) : -1;
+  // Where the load failed, why, where the list would be: each cause as the checks say it
+  const failed = collections.length === 0 ? causesOf(validationResult.errors).filter(loadFailed) : [];
 
   // Opened from elsewhere, it's in view on coming back. A row already in view stays where it is.
   useEffect(() => {
@@ -98,28 +103,12 @@ const CollectionsList = () => {
         <Alert severity="info">Loading collections...</Alert>
       ) : (
         <>
-          {/* Show fatal errors (landing page or collections failed) */}
-          {collections.length === 0 && validationResult.errors && validationResult.errors.length > 0 && validationResult.errors.some(err => err.section !== 'conformance' && err.section !== 'data link') ? (
-            validationResult.errors.filter(err => err.section !== 'conformance' && err.section !== 'data link').map((error, index) => (
-              <Alert
-                key={index}
-                severity={alertSeverity(error.severity)}
-              >
-                <AlertTitle>
-                  {error.title ?? (error.type === 'cors' ? 'CORS Issue' : 'Error')}
-                </AlertTitle>
-                {error.message}
-                <RuleLinks rule={error.rule} />
-                {error.type === 'cors' && (
-                  <div style={{ marginTop: '8px', fontSize: '0.875rem' }}>
-                    <strong>Possible solutions:</strong>
-                    <ul style={{ margin: '4px 0', paddingLeft: '20px' }}>
-                      <li>Use a CORS proxy service</li>
-                      <li>Contact the service provider to enable CORS headers</li>
-                      <li>Access the API from a server-side application instead</li>
-                    </ul>
-                  </div>
-                )}
+          {failed.length > 0 ? (
+            failed.map(cause => (
+              <Alert key={cause.key} severity={alertSeverity(cause.severity === 'app' ? 'info' : cause.severity)}>
+                <AlertTitle>{causeTitle(cause)}</AlertTitle>
+                {causeMessage(cause)}
+                <RuleLinks rule={cause.rules} declared />
               </Alert>
             ))
           ) : collections.length === 0 ? (
@@ -130,26 +119,6 @@ const CollectionsList = () => {
           )}
         </>
       )}
-      {/* Conformance problems (missing or misfiled link, failed fetch) — non-fatal but always visible */}
-      {!isLoading && validationResult.errors?.some(err => err.section === 'conformance') &&
-        validationResult.errors.filter(err => err.section === 'conformance').map((error, index) => (
-          <Alert key={`conf-${index}`} severity={alertSeverity(error.severity)} sx={{ mt: 1 }}>
-            <AlertTitle>{error.title ?? 'Conformance Unavailable'}</AlertTitle>
-            {error.message}
-            <RuleLinks rule={error.rule} />
-          </Alert>
-        ))
-      }
-      {/* Data link problems (missing, multiple or repaired links) — non-fatal but always visible */}
-      {!isLoading && validationResult.errors?.some(err => err.section === 'data link') &&
-        validationResult.errors.filter(err => err.section === 'data link').map((error, index) => (
-          <Alert key={`data-${index}`} severity={alertSeverity(error.severity)} sx={{ mt: 1 }}>
-            <AlertTitle>{error.title ?? 'Collections Link Issue'}</AlertTitle>
-            {error.message}
-            <RuleLinks rule={error.rule} />
-          </Alert>
-        ))
-      }
       {collections.map((collection, index) => (
         <Box
           key={index}
