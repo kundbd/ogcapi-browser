@@ -26,7 +26,7 @@ import { spatialExtentOf, validateQuery } from './validateQuery';
 import type { QueryIssue } from './types';
 import {
   KNOWN, SAME, askedTime, comparedBox, eastFirst, edgePixels, figure, fromLonLatIn, headerOf, lonLatOf, meets,
-  placeable, readContentCrs, readMapResponse, readSpan, typedFormat, type Box, type ImageBytes, type ImageFormat,
+  placeable, readContentBbox, readContentCrs, readMapResponse, readSpan, typedFormat, type Box, type ImageBytes, type ImageFormat,
 } from './mapResponse';
 
 export interface MapFindingsInput {
@@ -737,8 +737,12 @@ function headerFindings(input: MapFindingsInput, ctx: Context, box: Box | null, 
       found.map.push(finding('error', `Content-Bbox ${bboxHeader} isn't four numbers`, MAPS1.mapResponseE));
     } else if (latitudes.some(value => Math.abs(value) > 90)) {
       found.map.push(finding('error', `Content-Bbox ${bboxHeader} isn't in ${shortCrs(crs)}'s order: ${latitudes.find(value => Math.abs(value) > 90)} can't be a latitude, which ${shortCrs(crs)} has ${known!.northFirst ? 'first' : 'second'}`, MAPS1.mapResponseE));
-    } else if (box) {
-      boxAsAsked = bboxFindings(url, collection, crs, box, image, found);
+    } else {
+      const resolvedBox = box ?? (() => {
+        const read = readContentBbox(bboxHeader);
+        return read ? eastFirst(read, crs) : null;
+      })();
+      if (resolvedBox) boxAsAsked = bboxFindings(url, collection, crs, resolvedBox, image, found);
     }
   } else if (surelyMissing(exposure, 'content-bbox')) {
     found.map.push(finding('error', 'No Content-Bbox: the map has no box to be placed by', MAPS1.mapResponseD));

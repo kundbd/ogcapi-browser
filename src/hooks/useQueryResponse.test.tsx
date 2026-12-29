@@ -33,7 +33,12 @@ vi.mock('../contexts/ServiceContext', () => ({ useService: () => ({ getAuthCrede
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const NETCDF = new Uint8Array([0x43, 0x44, 0x46, 0x01, 0x00, 0x00, 0x00, 0x00, 0xff, 0xfe]);
+const GEOTIFF = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0xff, 0xfe]);
+const GRIB2 = new Uint8Array([0x47, 0x52, 0x49, 0x42, 0x00, 0x00, 0x00, 0x02, 0xff, 0xfe]);
 const POSITION = 'https://example.test/collections/c/position?coords=POINT(1%202)';
+const CUBE = 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/cube?bbox=-2,50,2,52';
+const ITEM = 'https://data.hub.api.metoffice.gov.uk/edr/collections/global-10km/items/item-1';
 const FEATURES = '{"type":"FeatureCollection","features":[]}';
 
 const answer = (contentType: string, body: Uint8Array): ApiResponse => ({
@@ -108,6 +113,90 @@ describe('useQueryResponse: the URL an image is shown from', () => {
     expect(revoked.mock.calls).toEqual([[blob]]);
     await send('application/json', new TextEncoder().encode('{}'));
     expect(revoked.mock.calls).toEqual([[blob], [created.mock.results[1].value]]);
+  });
+});
+
+describe('useQueryResponse: binary responses (NetCDF, GRIB2, GeoTIFF)', () => {
+  it('keeps NetCDF, GRIB2, and GeoTIFF intact as application/octet-stream blobs instead of decoding text or <img>', async () => {
+    around.respond = () => answer('application/x-netcdf', NETCDF);
+    await render().fetchQuery(CUBE);
+    const netcdf = render().pane;
+    expect(netcdf.data).toBeNull();
+    expect(netcdf.imageUrl).toBeNull();
+    expect(netcdf.binary).toMatchObject({
+      filename: 'global-10km-cube.nc',
+      mediaType: 'application/x-netcdf',
+      format: 'NetCDF',
+      sizeBytes: NETCDF.byteLength,
+    });
+    expect(netcdf.binary?.url.startsWith('blob:')).toBe(true);
+    expect((created.mock.calls[0][0] as Blob).type).toBe('application/octet-stream');
+
+    around.respond = () => answer('image/tiff; application=geotiff', GEOTIFF);
+    await render().fetchQuery(ITEM);
+    const geotiff = render().pane;
+    expect(geotiff.data).toBeNull();
+    expect(geotiff.imageUrl).toBeNull();
+    expect(geotiff.binary).toMatchObject({
+      filename: 'global-10km-item-1.tif',
+      mediaType: 'image/tiff',
+      format: 'GeoTIFF',
+      sizeBytes: GEOTIFF.byteLength,
+    });
+    // Previous NetCDF blob URL was released
+    expect(revoked.mock.calls).toEqual([[netcdf.binary!.url]]);
+
+    around.respond = () => answer('application/grib', GRIB2);
+    await render().fetchQuery(CUBE);
+    expect(render().pane.binary).toMatchObject({
+      filename: 'global-10km-cube.grib2',
+      mediaType: 'application/grib',
+      format: 'GRIB2',
+      sizeBytes: GRIB2.byteLength,
+    });
+    expect(revoked.mock.calls).toEqual([[netcdf.binary!.url], [geotiff.binary!.url]]);
+
+    around.respond = () => answer('application/octet-stream', new Uint8Array([0x01, 0x02, 0x03, 0x04]));
+    await render().fetchQuery(CUBE);
+    expect(render().pane.binary).toMatchObject({
+      filename: 'global-10km-cube.bin',
+      mediaType: 'application/octet-stream',
+      format: null,
+      sizeBytes: 4,
+    });
+  });
+
+  it('does not create or leak a blob URL when a binary request is cancelled before arriving', async () => {
+    const late = later();
+    const sending = render().fetchQuery(CUBE);
+    render().pane.onCancel();
+    late.give(answer('application/x-netcdf', NETCDF));
+    await sending;
+    expect(created).not.toHaveBeenCalled();
+    expect(render().pane.binary).toBeNull();
+  });
+
+  it('keeps readable UTF-8 error bodies sent as application/octet-stream on the text path', async () => {
+    const errorJson = '{"code":"BadRequest","description":"invalid bbox"}';
+    around.respond = () => ({
+      ...answer('application/octet-stream', new TextEncoder().encode(errorJson)),
+      status: 400,
+      statusText: 'Bad Request',
+    });
+    await render().fetchQuery(CUBE);
+    expect(render().pane.binary).toBeNull();
+    expect(render().pane.data).toBe(errorJson);
+    expect(render().pane.error).toContain('invalid bbox');
+
+    // Empty 404 body with binary Content-Type stays on text/empty path
+    around.respond = () => ({
+      ...answer('application/octet-stream', new Uint8Array(0)),
+      status: 404,
+      statusText: 'Not Found',
+    });
+    await render().fetchQuery(CUBE);
+    expect(render().pane.binary).toBeNull();
+    expect(render().pane.data).toBe('');
   });
 });
 
@@ -258,6 +347,16 @@ describe('useQueryResponse: a stored response opened from a check', () => {
     expect(render().pane.requestedTab).not.toBe(first);
   });
 
+  it('releases a previous binary blob URL when a stored response is opened from a check', async () => {
+    around.respond = () => answer('application/x-netcdf', NETCDF);
+    await render().fetchQuery(CUBE);
+    const blobUrl = render().pane.binary!.url;
+    open({ url: STORED, data: FEATURES });
+    expect(render().pane.binary).toBeNull();
+    expect(render().pane.data).toBe(FEATURES);
+    expect(revoked.mock.calls).toEqual([[blobUrl]]);
+  });
+
   it('says nothing more of a cancelled request', () => {
     later();
     void render().fetchQuery(POSITION);
@@ -277,7 +376,7 @@ describe('useQueryResponse: another API loaded', () => {
     render();
   });
   const NOTHING = {
-    url: '', data: null, imageUrl: null, image: null, contentType: null, response: null, isLoading: false, sentAt: null, cancelledAfterMs: null,
+    url: '', data: null, imageUrl: null, image: null, binary: null, contentType: null, response: null, isLoading: false, sentAt: null, cancelledAfterMs: null,
     error: null, onRetry: undefined, validationErrors: [], validationSchemaName: null, validationSchemaRule: null, scrollToPath: undefined, requestedTab: null,
   };
 
@@ -305,6 +404,15 @@ describe('useQueryResponse: another API loaded', () => {
     cleared();
     expect(render().pane).toMatchObject(NOTHING);
     expect(revoked).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a binary response, and lets its blob URL go', async () => {
+    around.respond = () => answer('application/x-netcdf', NETCDF);
+    await render().fetchQuery(CUBE);
+    const blobUrl = render().pane.binary!.url;
+    cleared();
+    expect(render().pane).toMatchObject(NOTHING);
+    expect(revoked.mock.calls).toEqual([[blobUrl]]);
   });
 
   it('stops a request on its way, and shows nothing of its answer when it comes', async () => {

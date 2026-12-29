@@ -782,8 +782,8 @@ response stays.
 
 | Tab | Shown for |
 |---|---|
-| **Data** | CoverageJSON, EDR locations lists, Features items, IWXXM and images |
-| **Raw** | Any response but an image |
+| **Data** | CoverageJSON, EDR locations lists, Features items, IWXXM, images and binary downloads |
+| **Raw** | Any response except an image or binary response |
 | **Headers** | Any response |
 | **Sizes** | Any response |
 | **Checks** | Any response |
@@ -889,6 +889,9 @@ in this response**. **Raw** has what was sent.
 - **Images**, such as a Maps response: **Fit** or **1:1**, **On the map** and its opacity. A table
   under the image compares what the headers say (`Content-Type`, `Content-Crs`, `Content-Bbox`,
   `Content-Datetime`) with what was asked.
+- **Binary responses**, such as NetCDF, GRIB2, GeoTIFF (`image/tiff`) or `application/octet-stream`:
+  format, content type, size, headers and a **Download** button that saves the response bytes with a
+  filename derived from `Content-Disposition` or the request URL.
 
 A landing page, a collections document, a STAC catalogue or GeoJSON from an EDR data query has no
 **Data** tab. A GeoJSON response from a data query is drawn on the map as **(Fetched)**.
