@@ -2,6 +2,7 @@ import { resolveObjectURL } from 'node:buffer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildBinaryResponse,
+  decodeResponseText,
   describeBinaryFormat,
   downloadFilename,
   filenameFromDisposition,
@@ -111,6 +112,25 @@ describe('isBinaryResponse', () => {
     expect(isBinaryResponse('application/xml', textBuf('<root/>'), 200)).toBe(false);
     expect(isBinaryResponse('image/png', buf(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), 200)).toBe(false);
     expect(isBinaryResponse('image/svg+xml', textBuf('<svg/>'), 200)).toBe(false);
+  });
+
+  it.each([
+    ['application/octet-stream', '{"type":"Coverage"}'],
+    ['image/tiff', '{"code":"BadRequest","description":"Invalid bbox"}'],
+  ])('keeps successful JSON served as %s on the text path', (type, text) => {
+    expect(isBinaryResponse(type, textBuf(text), 200)).toBe(false);
+  });
+
+  it.each(['', 'application/octet-stream'])('keeps a Latin-1 error readable with Content-Type %s', type => {
+    const message = 'Ungültiger Parameter: bbox';
+    const body = buf(Uint8Array.from(message, char => char.charCodeAt(0)));
+    expect(isBinaryResponse(type, body, 400)).toBe(false);
+    expect(decodeResponseText(type, body)).toBe(message);
+    expect(isBinaryResponse(type, buf(new Uint8Array([255, 254, 253])), 400)).toBe(true);
+  });
+
+  it('recognizes a PDF even when its sampled bytes are all text', () => {
+    expect(isBinaryResponse('application/pdf', buf(PDF_START), 200)).toBe(true);
   });
 
   it('lets readable or empty error bodies served with a binary media type fall back to text', () => {

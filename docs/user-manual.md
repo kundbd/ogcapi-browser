@@ -310,29 +310,31 @@ collection, form, drawn geometry, GeoJSON layers, validation results and the res
 Response pane. Layers added from a Maps collection stay on the map until you remove them in the layer
 manager.
 
-If a request fails, the application keeps what it got and reports the failure in the API pane and
-the validation results. For the landing page:
+If a request fails, the application keeps what it got and reports the failure in the API's checks
+([9.5](#95-validating-the-service)). A failed landing page or collections request is also reported
+where the collections list would be, in the same words. For the landing page:
 
 | Failure | Reported as |
 |---|---|
-| The API does not allow cross-origin requests | **CORS Error**, an issue, with possible solutions |
-| No connection | **Connection Failed**, a note. A browser cannot tell a CORS failure from a server that is down, and the cause may be your network or the address. |
-| HTTP 404 | **Not Found**, an error |
-| HTTP 401 or 403 | **Authentication Error**, a note: check the service's credentials |
+| The API does not allow cross-origin requests | **CORS error**, an issue |
+| No connection | **Connection failed**, a note. A browser cannot tell a CORS failure from a server that is down, and the cause may be your network or the address. |
+| HTTP 404 | **Not found**, an error |
+| HTTP 401 or 403 | **Authentication error**, a note: check the service's credentials |
 | Any other failure | **Error**, an error, with the message |
 
 A failure of the collections request is reported the same way, with titles such as **Collections
-CORS Error**, **Collections Not Found** and **Collections Unreachable**. Once the landing page has
-answered, a link that gets no connection is the server's to fix: an issue, not a note.
+CORS error**, **Collections not found** and **Collections unreachable**. Once the landing page has
+answered, a link that gets no connection is the server's to fix: an issue, not a note. A collections
+response without a `collections` array is reported as **No collections list**.
 
-A failed conformance request (**Conformance CORS Error**, **Conformance Not Found**, **Conformance
-Unreachable**) does not stop the load: the collections are still listed.
+A failed conformance request (**Conformance CORS error**, **Conformance not found**, **Conformance
+unreachable**) does not stop the load: the collections are still listed.
 
 ## 5. Exploring an API
 
 ### 5.1 The API pane
 
-<img src="images/manual/api-pane.webp" alt="The API pane for MeteoCore EDR: the service selector, the resource strip, the landing page information, conformance classes, service links, validation status and the first collections" width="360">
+<img src="images/manual/api-pane.webp" alt="The API pane for MeteoCore EDR: the service selector, the resource strip, the landing page information, conformance classes, service links and the first collections" width="360">
 
 *Figure 5. The API pane for MeteoCore EDR.*
 
@@ -340,7 +342,7 @@ From top to bottom, the API pane has:
 
 1. **OGC API Service**, **API URL**, **Reload** and **View API docs**.
 2. The resource strip.
-3. The service information: landing page, conformance classes, service links and schema validation.
+3. The service information: landing page, conformance classes and service links.
 4. The collections list.
 
 ### 5.2 The resource strip
@@ -366,10 +368,10 @@ Click a button to open the resource's response in the Response pane, with its fi
 - **Conformance Classes (N):** the declared OGC API conformance classes, with readable names. Hover a
   class for its URI. Click a class to read its page in the standard, in a new tab.
 - **Service Links (N):** the landing page's links, with their relation, media type and URL.
-- **Schema Validation Status:** the result of the schema validation of the landing page, conformance
-  and collections. The header shows **N issues**, or **Skipped** when no schema could be loaded.
-  Open it for each section's result and the schemas used; **Show details** lists the differences
-  found.
+
+What was found checking the API, and the schemas it was checked against, are in its checks: the
+shield in the top bar ([9.5](#95-validating-the-service)). When the landing page says nothing of
+the API, as after a failed load, the service information is left out.
 
 ### 5.4 API docs
 
@@ -378,14 +380,17 @@ Swagger UI, where you can read every operation, its parameters and its responses
 
 ### 5.5 The collections list
 
-The line above the list says how many collections were found. Alerts above it report problems with
-the conformance or collections links, such as **Unknown Conformance Class**.
+The line above the list says how many collections were found. When the load failed, it says why
+instead, in the words the API's checks use, such as **Not found** with the URL that answered 404, or
+**No collections list**. Other findings about the landing page, its links, conformance and the
+collections are in the checks ([9.5](#95-validating-the-service)).
 
 Each row shows:
 
 1. A status line, when the collection was validated: the causes found in its entry in the collections
-   response, such as **2 errors · 1 issue** (red) or **1 issue** (orange), or **No faults found**
-   (green), with any notes, such as **No faults found · 1 note**. Notes are not issues.
+   response, its fields' checks among them, such as **2 errors · 1 issue** (red) or **1 issue**
+   (orange), or **No faults found** (green), with any notes, such as **No faults found · 1 note**.
+   Notes are not issues.
 2. The title and the id.
 3. Chips for the extent: **Spatial**, **Temporal**, **Vertical** and any other dimension.
 4. The description, with a thumbnail if the collection has one.
@@ -431,18 +436,46 @@ The Request pane shows the open collection:
 
 - **All collections** goes back to the API pane. The up and down arrows (`PageUp`, `PageDown`) open
   the previous or next collection.
-- The status line, title, id and description.
+- The status chip, title, id and description. The chip counts the causes found in the collection's
+  entry in the collections response, as its row in the list does, such as **3 issues**. Press it to
+  open or close **Checks of its entry in /collections**.
 - **About:** the collection's CRS, time, levels, item type, licence and keywords.
 - The query row and the form.
-- **Show validation:** the collection's own validation: its schema findings, and each field of the
-  collection description checked against the requirement that lists it, in the standard the
-  collection is served under (EDR, Features, Records or Maps).
+
+<img src="images/manual/entry-checks.webp" alt="The checks of KNMI's EV24_oper entry: 3 issues, No title, No description and No keywords, each in 1 place here of 20 collections; its queries in the API definition and its notes folded; and its fields, ticks for 9 and an issue icon for title, description and keywords" width="327">
+
+*Figure 7. The checks of a collection's entry in `/collections`.*
+
+**Checks of its entry in /collections** shows what the checks found in the collection's entry in
+the collections response, which was checked when the API loaded:
+
+- The causes with a place in this entry, errors first, then issues. Each says how many of its places
+  are in this entry and how many there are in all, such as **4 places here · 131 in 22 collections**,
+  or **1 place here · 20 collections** where each collection has one. A row opens as in the checks
+  ([9.5](#95-validating-the-service)), with this collection first among its collections, its places
+  here, and **Open in Raw** at them. **Show all N places** lists every place, in this entry and the
+  others.
+- **Its queries in the API definition**, folded: the causes in the API definition about this
+  collection's queries. They are said apart, and not counted in the chip.
+- Its notes, folded under **N notes**.
+- **The collection's fields**, folded, with how many failed and passed in the heading, such as **3
+  issues · 9 passed**: a line for each field, named as the JSON spells it, such as `description`,
+  `extent.spatial`, `extent.temporal` or `links[rel=items]` for a link by its relation. A tick
+  marks a field given as the standard the collection is served under asks (EDR, Features, Records or
+  Maps), and an icon one that is not. The icon is rated as the cause that counts the field, and that
+  cause's row above says what is wrong and cites the rule, with the requirement's letter, such as
+  **EDR 1.1 /req/edr/rc-collection-info C, test B.14**. Where a schema found the same member missing
+  or wrong, the field is counted once, as the schema's cause. A collection served under none of the
+  standards checked says so, and its fields are shown, not checked.
+- A line saying that the collection's own document, `/collections/{collectionId}`, is a separate
+  request, not checked until it is sent. Send it from the request line to check it
+  ([9.2](#92-the-checks-tab)).
 
 ### 6.2 Choosing a query
 
 <img src="images/manual/query-chooser.webp" alt="The Request pane with no query chosen: the query row with six queries, and a box listing the collection's parameters, times, levels and formats" width="360">
 
-*Figure 7. A collection with no query chosen.*
+*Figure 8. A collection with no query chosen.*
 
 The **Query** row has a button for each query the collection offers, written as it is sent in the
 path. A Features or Records collection's items link becomes an `items` query, and a Maps collection's
@@ -458,13 +491,13 @@ the row. On a desktop, choosing a query that needs a geometry opens the Map pane
 
 <img src="images/manual/request-position.webp" alt="The form of a position query: Position, Parameters, Time with its slider, Levels, Output format and More" width="360">
 
-*Figure 8. The fields of a position query.*
+*Figure 9. The fields of a position query.*
 
 Every field has the same layout:
 
 - **The head:** a title in plain words, then the parameter name as sent, such as **Parameters**
   `parameter-name`. On the right: a figure, such as **2 of 13**, and whether the parameter is
-  **required**, **required by the API docs** or **optional**.
+  **required**, **required by the API definition** or **optional**.
 - **The control:** a text box, toggles or a picker.
 - **Hints:** how the collection's metadata gives the values, and how to type one.
 - **Left out:** what the server does when you leave the field empty, such as **the server decides
@@ -507,7 +540,7 @@ or `z` anyway, add it under **More**.
 
 <img src="images/manual/time-control.webp" alt="The Time field in Range mode: the start and end, the step buttons, the slider and the quick select buttons" width="444">
 
-*Figure 9. The time control in range mode.*
+*Figure 10. The time control in range mode.*
 
 The time control under **Time** picks a time or a range from the collection's temporal extent.
 
@@ -576,7 +609,7 @@ To filter items by their properties, or to page through them, use search's **Ite
 ### 6.8 OGC API – Maps
 
 A collection with a map link offers a `map` query. Its fields are shown where the API declares
-them: by a Maps conformance class, by the MetOcean Maps profile draft, or in the API docs. A tag in
+them: by a Maps conformance class, by the MetOcean Maps profile draft, or in the API definition. A tag in
 the field's head says which.
 
 | Field | Parameter | Description |
@@ -590,7 +623,7 @@ the field's head says which.
 | Level | `subset=vertical(…)` or `elevation` | The collection's levels. |
 | Model run | `subset=reference_time(…)` | **Latest**, or a run. |
 | Subset | `subset` | `axis(low:high)` or `axis(value)`. |
-| Output format | `f` | Maps 1.0 negotiates the format with `Accept`; `f` is shown where the API docs list it. |
+| Output format | `f` | Maps 1.0 negotiates the format with `Accept`; `f` is shown where the API definition lists it. |
 
 Under **More**: **Background** (`transparent`, `bgcolor`), **Outside the CRS** (`void-transparent`,
 `void-color`), **Centre** (`center`, `center-crs`), **Scale** (`scale-denominator`), **Subset CRS**
@@ -625,7 +658,7 @@ The application checks the request as you build it, against three sources:
 
 - **EDR:** the parameters each query requires, and their grammar.
 - **The collection's metadata:** its parameters, output formats, CRSs, times, levels and extent.
-- **The API docs:** the operation in the OpenAPI document, its required parameters and their values.
+- **The API definition:** the operation in the OpenAPI document, its required parameters and their values.
 
 Each finding is shown under its field:
 
@@ -640,8 +673,8 @@ The line under the query row sums them up, such as **Missing: coords** or **1 er
 is a link to its field. The line also says **✓ Nothing missing**, and **Checked against the API
 docs** when the application has read the OpenAPI document.
 
-Findings link to the section of the standard they rest on. Findings from the API docs have an **API
-docs** chip that opens the document at the parameter.
+Findings link to the section of the standard they rest on. Findings from the API definition have an **API
+definition** chip that opens the document at the parameter.
 
 ### 6.11 Sending
 
@@ -683,7 +716,7 @@ locations, or the whole world.
 
 ![The map with an area drawn over Scandinavia and the map card listing the polygon, with Zoom to, Undo and Clear polygons](images/manual/map-area.webp)
 
-*Figure 10. An area drawn on the map.*
+*Figure 11. An area drawn on the map.*
 
 The map card, at the bottom left of the map, says what to draw for the chosen query:
 
@@ -733,7 +766,7 @@ pane and on the map's data card.
 
 ![An animated series of the DMI radar composite on MeteoCore, with the playback bar at the bottom of the map](images/manual/maps-animation.webp)
 
-*Figure 11. An animated series of a radar composite.*
+*Figure 12. An animated series of a radar composite.*
 
 An animated series plays from the playback bar at the bottom of the map:
 
@@ -803,7 +836,7 @@ parameter**. When the data can be shown in more than one way, toggles choose the
 
 <img src="images/manual/response-grid.webp" alt="The Data tab with a grid of temperature cells, the parameter, the zoom buttons, and a pinned cell's readout" width="520">
 
-*Figure 12. A grid of cells, with a pinned cell.*
+*Figure 13. A grid of cells, with a pinned cell.*
 
 The view is called **Grid**, **Points**, **Cells** or **Section**, after the response's shape.
 
@@ -836,7 +869,7 @@ With the picture focused: the arrow keys move the pinned cell, `+` and `-` zoom,
 
 <img src="images/manual/response-profile.webp" alt="The Profile view: temperature and humidity against pressure level, one panel each" width="520">
 
-*Figure 13. Profiles of temperature and humidity.*
+*Figure 14. Profiles of temperature and humidity.*
 
 A response with several levels at one or a few points is shown as a **Profile**: a panel for each
 parameter, with the levels on the vertical axis.
@@ -851,7 +884,7 @@ parameter, with the levels on the vertical axis.
 
 <img src="images/manual/response-series.webp" alt="The Chart view: temperature, humidity and wind speed at 850 hPa over Helsinki, a chart each" width="520">
 
-*Figure 14. A time series, a chart for each parameter.*
+*Figure 15. A time series, a chart for each parameter.*
 
 A response with more than one time at a point is shown as a **Chart**: a row per parameter with its
 range, mean and count of values. Point at a chart to read every row at that time. A dashed line
@@ -877,7 +910,7 @@ in this response**. **Raw** has what was sent.
 
 <img src="images/manual/response-features.webp" alt="A table of 50 hydrometric stations from MSC GeoMet" width="520">
 
-*Figure 15. Features items as a table.*
+*Figure 16. Features items as a table.*
 
 - **Features items, Records and EDR locations:** a table with **ID**, a name column, **Geometry** and
   every property. The line above gives the count, and `numberMatched` and `numberReturned` where the
@@ -898,14 +931,14 @@ A landing page, a collections document, a STAC catalogue or GeoJSON from an EDR 
 
 ### 8.5 Raw
 
-<img src="images/manual/raw.webp" alt="The Raw tab of KNMI's collections response: 20 lines flagged, the current finding, and the JSON with the flagged line highlighted" width="520">
+<img src="images/manual/raw.webp" alt="The Raw tab of KNMI's collections response: 40 lines flagged, the current finding, and the JSON with the flagged line highlighted" width="520">
 
-*Figure 16. Raw, stepping through flagged lines.*
+*Figure 17. Raw, stepping through flagged lines.*
 
 **Raw** shows the response's text with line numbers and syntax colours. JSON is shown indented by
 two spaces, so its line numbers can differ from the bytes as sent.
 
-- When schema findings point into the response, **N lines flagged** is shown, with previous and next
+- When findings point into the response, **N lines flagged** is shown, with previous and next
   buttons (`Cmd+↑`, `Cmd+↓`). The bar under it shows the current line's finding.
 - A **line N** link in **Checks**, **Open in Raw** and **Find in Raw** go to a line in Raw. A cause's
   **Open in Raw** in the validation popover opens its document with every place of the cause flagged
@@ -951,7 +984,7 @@ A collection or a response with notes only is valid.
 
 <img src="images/manual/checks.webp" alt="The Checks tab for a MeteoCore profile: under The format, the schema and Content-Type pass; under The data, two notes and several passes; under Against the collection, passes" width="380">
 
-*Figure 17. Checks for a profile from MeteoCore.*
+*Figure 18. Checks for a profile from MeteoCore.*
 
 The Checks tab lists the findings for the response, grouped as:
 
@@ -963,9 +996,10 @@ The Checks tab lists the findings for the response, grouped as:
 - For a Maps request: **The map, against OGC API – Maps 1.0** (for an error response, **The answer,
   against OGC API – Maps 1.0 and the API**), **About the request, not the server** and **What the
   browser could read**.
-- For a collection's own document, `/collections/{collectionId}` of the loaded API: **The
-  collection's fields**, each checked as **Show validation** checks the collection, and **Against
-  its entry in the list of collections**, each field that differs from the collection's entry in
+- For a collection's own document, `/collections/{collectionId}` of the loaded API, once it is sent:
+  **The collection's fields**, each named as the JSON spells it and checked as the collection's entry
+  in `/collections` is ([6.1](#61-the-open-collection)), and **Against its entry in the list of
+  collections**, each field that differs from the collection's entry in
   `/collections`, with what each has. A difference is an error where the standard the collection
   is served under asks the two to be the same: id, title, description and extent in EDR
   (`/req/collections/src-md-success C`), and those, itemType and the list's links in Features 1
@@ -1028,9 +1062,9 @@ Features items, Records, STAC and IWXXM responses are not checked in the Respons
 
 ### 9.5 Validating the service
 
-<img src="images/manual/validation.webp" alt="The checks of FMI Open Data: 10 causes from 1,922 findings, and a cause open with what was found and expected, its collections, its first places, Show all 131 places and Open in Raw" width="380">
+<img src="images/manual/validation.webp" alt="The checks of KNMI EDR: 7 causes from 83 findings, a note open with its collections, its first places, Show all 20 places and Open in Raw, and under the list what the API was checked against" width="380">
 
-*Figure 18. The checks of FMI's EDR API, with one cause open.*
+*Figure 19. The checks of KNMI's EDR API, with one note open.*
 
 When an API loads, the application validates its landing page, conformance and collections with the
 JSON schemas of the standards it declares:
@@ -1045,16 +1079,19 @@ JSON schemas of the standards it declares:
 | `ogcapi-records-1/1.0/conf/core` | Records Part 1 |
 | `ogcapi-maps-1/1.0/conf/core` | Maps Part 1 |
 
-When no class matches, the EDR 1.1 schemas are used, and the results say that EDR 1.1 was assumed.
+When no class matches, the EDR 1.1 schemas are used, and the checks say that EDR 1.1 was assumed.
+When no schema can be loaded, the landing page, conformance and collections are **not checked**, and
+the checks say **Not checked: the app couldn't load its schemas. Reload to try again.** under **The
+app's**.
 
 A collection in the collections response is checked only with the schemas of the standard it is
-served under, as in its **Show validation**. On an API that declares EDR and Maps, a Maps collection
+served under, as its fields are checked. On an API that declares EDR and Maps, a Maps collection
 is not checked with the EDR schema, nor an EDR collection with the Maps schema. A Records catalog is
 also checked with the Features schemas, and every collection with Common Part 2's. A collection
 served under none of the standards the API declares is checked with every schema, as before, and so
 is the rest of the response, such as its links. An assumed EDR 1.1 checks every collection.
 A conformance class that the application cannot read, under a standard it checks, is an issue:
-**Unknown Conformance Class**. Examples are a class with a patch version, such as `1.0.1`, or with
+**Unknown conformance class**. Examples are a class with a patch version, such as `1.0.1`, or with
 `/req/` in place of `/conf/`. A well-formed class of a version the application does not know yet is
 marked **the app's**, since the application may be the one behind. Either finding says what was
 left unchecked.
@@ -1063,6 +1100,12 @@ The application also validates:
 
 - each collection's entry in the collections response, with its causes on the collection's status
   line;
+- the fields of every entry in the collections response, against what the standard the collection
+  is served under (EDR, Features, Records or Maps) asks of them, in the list the load already has,
+  with no further requests. A fault is one cause across the collections that have it, such as **No
+  description** in 20 collections. Where a schema already found the same member missing or wrong in
+  an entry, only the schema's cause counts. A collection's own document, `/collections/{collectionId}`,
+  is not checked until it is sent;
 - an EDR collection's locations list;
 - the OpenAPI document, against the OpenAPI 3.0 or 3.1 schema, and for consistency with EDR and the
   collections. When the landing page links more than one (`service-desc`), the first that loads is
@@ -1082,12 +1125,23 @@ in one way, at one kind of place. The same fault in 131 places in 22 collections
   checked** in grey, with the count of its failure beside it, such as **1 issue · not checked**. The
   line under the title then names it, and the shield does not show its tick.
 - One row per cause follows, errors first, then issues: a title saying what is wrong, such as **No
-  default_output_format**, where its places are, such as **131 places in 22 collections**, **329
+  default_output_format in variables**, where its places are, such as **131 places in 22 collections**, **329
   places: 7 query types in 47 collections** or a JSON pointer, the place in general, and the rules
-  it rests on. **found by 3 schemas** says that more than one schema found the same fault, and **2
+  it rests on. A member missing below the document or the entry is named with the last member of
+  its place, as **in variables** for `/data_queries/*/link/variables`; one missing in the entry
+  itself is just **No description**. **found by 3 schemas** says that more than one schema found the same fault, and **2
   folded in** that findings saying only that another form the schema allows failed too were counted
   with it. The notes are folded under **N notes**. The app's own faults are listed apart under
   **The app's**. After 50 rows, **Show N more causes** lists the rest.
+- At the bottom, **Checked against …** says what the API was checked against: the schemas of the
+  standards it declares, its API definition's OpenAPI version, and the API definition against the
+  collections. For FMI: **Checked against EDR 1.2 and EDR 1.0 (1.0.1 corrigendum), Common 1 and
+  Common 2 (not yet published); OpenAPI 3.1; the API definition against the collections.** Where
+  the EDR 1.1 schemas were assumed, it says **Checked against EDR 1.1, assumed: the API declares no
+  class the app knows**.
+
+When a load fails, its cause is also said where the collections list would be, in the same words as
+its row here.
 
 A cause cites only the standards the API declares. An OpenAPI document checked for EDR, Common Part 1
 and Features Part 1 cites those of them the API declares. Where the API declares none of them, the
@@ -1124,9 +1178,11 @@ To test a service:
 
 1. Load it, and open the validation shield. Fix the errors and issues in the landing page,
    conformance and collections first: a client depends on them.
-2. Open each collection's **Show validation**, and check each field of the collection description.
+2. Open each collection, press its status chip, and read **Checks of its entry in /collections**:
+   its causes and each field of its entry. Send `/collections/{collectionId}` from the request line
+   to check the collection's own document.
 3. Build each query that the collection offers. The form's findings show where the metadata, the
-   API docs and EDR disagree.
+   API definition and EDR disagree.
 4. Send each query, and open **Checks**. Use the **line N** links to find the place in the response.
 5. Look at the data in **Data**. A picture of cells that looks flipped, a profile in the wrong order
    or a chart with gaps is often a server fault that no schema finds.
@@ -1138,7 +1194,7 @@ Common findings and what to do:
 | CORS error | Send `Access-Control-Allow-Origin`, and `Access-Control-Expose-Headers` for the headers a client needs to read. |
 | Content-Type is not `application/vnd.cov+json` | Send CoverageJSON with the media type the standard gives. |
 | A parameter has no unit | Give every parameter a unit, with a UCUM symbol where one exists. |
-| Unknown Conformance Class | Declare the class exactly as the standard writes it: `…/spec/{standard}/{major.minor}/conf/{class}`. |
+| Unknown conformance class | Declare the class exactly as the standard writes it: `…/spec/{standard}/{major.minor}/conf/{class}`. |
 | Times outside the collection's extent | Make the extent cover the data, or the data fit the extent. |
 | No datetime was asked for. The server sent N times | A note: check that the default is what you intend. |
 
@@ -1203,17 +1259,17 @@ In search: `↑`, `↓` to move, `Enter` to choose, `Tab` to change tabs, `Esc` 
 
 | Problem | Cause | What to do |
 |---|---|---|
-| **CORS Error**, or **CORS blocked** | The API does not allow requests from other sites. | Ask the API's provider to send `Access-Control-Allow-Origin`. See [4.4](#44-local-and-private-apis). |
-| **Connection Failed**, or **Network error** | The API is down, unreachable, or blocking CORS. A browser cannot tell these apart. | Open the URL in a browser tab. Check the VPN or network. |
+| **CORS error**, or **CORS blocked** | The API does not allow requests from other sites. | Ask the API's provider to send `Access-Control-Allow-Origin`. See [4.4](#44-local-and-private-apis). |
+| **Connection failed**, or **Network error** | The API is down, unreachable, or blocking CORS. A browser cannot tell these apart. | Open the URL in a browser tab. Check the VPN or network. |
 | An `http://` API does not load from the online application | The browser blocks plain HTTP from an HTTPS page. | Use `localhost`, or run the application with npx or Docker. |
 | Chrome asks to access devices on your local network | Chrome's local network permission. | Allow it. |
-| **Authentication Error**, or **Authentication failed** | Missing or wrong credentials. | Add or check the custom service's credentials ([4.3](#43-custom-services-and-authentication)). |
+| **Authentication error**, or **Authentication failed** | Missing or wrong credentials. | Add or check the custom service's credentials ([4.3](#43-custom-services-and-authentication)). |
 | **Too many requests (429)** | The server limits the rate of requests. | Wait, then **Try again**. |
 | Clicks on the map add no point | The click is outside the collection's spatial extent, or the collection has none. | Click inside the dashed extent. |
 | **Send** is orange | The form has missing values or errors. | Read the tooltip, or the line under the query row. You can still send. |
 | **The form can't read this. It's sent as typed** | The URL has a value the form cannot hold. | Nothing, if it is intended. |
-| **Schema Validation Status: Skipped** | No schema could be loaded. | Reload the page. If it persists, report an issue. |
-| **Unknown Conformance Class** | A declared class has a typo, a patch version or `/req/` in place of `/conf/`. | Fix the class URI in the server's conformance document. |
+| **Not checked: the app couldn't load its schemas** | No schema could be loaded. | Press **Reload**. If it persists, report an issue. |
+| **Unknown conformance class** | A declared class has a typo, a patch version or `/req/` in place of `/conf/`. | Fix the class URI in the server's conformance document. |
 | A finding marked **the app's** | A fault in the application. | Report an issue from the settings drawer. |
 | The picture of cells looks upside down | The server may write its rows in another order than its axes say. | Compare with **Try it**, **Flipped N–S**, and **Check with position**. |
 
@@ -1230,7 +1286,7 @@ In search: `↑`, `↓` to move, `Enter` to choose, `Tab` to change tabs, `Esc` 
 | OGC API – Records Part 1: Core | 20-004r1 | 1.0 | Schemas, items, citations |
 | OGC API – Maps Part 1: Core | 20-058 | 1.0 | Schemas, map requests, checks, citations |
 | OGC CoverageJSON | 21-069r2 | 1.0 | Schema, checks, citations |
-| OpenAPI | | 3.0, 3.1 | Validation of the API docs |
+| OpenAPI | | 3.0, 3.1 | Validation of the API definition |
 | GeoJSON | RFC 7946 | | Locations and items |
 | BCP 47 language tags | RFC 5646 | | Parameter labels |
 | MetOcean Common Profile for OGC API | Draft | | Cited in notes only |
@@ -1261,7 +1317,7 @@ description allows repeating intervals; such values are notes. EDR 1.2 removed t
 | JSON pointer | A path to a value in a JSON document, such as `/ranges/t/values/12`. |
 | Landing page | An API's root document, with links to its other resources. |
 | Location | A named place that an EDR collection offers data for. |
-| OpenAPI document | The API's description of its operations, also called its API docs. |
+| OpenAPI document | The API's description of its operations, also called its API definition. |
 | Parameter | A quantity a collection has data for, such as temperature, listed in `parameter_names`. |
 | UCUM | The Unified Code for Units of Measure. |
 | WKT | Well-Known Text, a text form of geometries, such as `POINT(24.94 60.17)`. |

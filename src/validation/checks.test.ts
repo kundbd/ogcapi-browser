@@ -178,25 +178,25 @@ describe('the load’s own checks', () => {
     expect(validation.errors?.length).toBeGreaterThan(0);
     checks(validation.errors);
     const titled = Object.fromEntries((validation.errors ?? []).filter(error => error.title).map(error => [error.title, error.check]));
-    expect(titled).toMatchObject({ 'Conformance Linked as Data': 'landing.conformance-rel', 'Landing Page Not at {root}/': 'landing.root' });
+    expect(titled).toMatchObject({ 'Conformance linked as data': 'landing.conformance-rel', 'Landing page not at {root}/': 'landing.root' });
   });
 
   it('says what each of the landing page’s links lacked', async () => {
     const conformance = `${MG}/conformance`;
     expect(await byTitle({ [`${MG}/?f=json`]: { links: [{ rel: 'data', href: `${MG}/collections` }, { rel: 'data', href: `${MG}/collections/` }, { rel: 'conformance', href: conformance }] }, [`${MG}/collections?f=json`]: COLLECTIONS }))
-      .toMatchObject({ 'Multiple Data Links': 'landing.data-link-count', 'Conformance Not Found': 'reach.not-found' });
+      .toMatchObject({ 'Multiple data links': 'landing.data-link-count', 'Conformance not found': 'reach.not-found' });
     expect(await byTitle({ [`${MG}/?f=json`]: { links: [] }, [`${MG}/collections?f=json`]: COLLECTIONS }))
-      .toMatchObject({ 'Collections Link Missing': 'landing.data-link', 'Conformance Link Missing': 'landing.conformance-link' });
+      .toMatchObject({ 'Collections link missing': 'landing.data-link', 'Conformance link missing': 'landing.conformance-link' });
     expect(checkOf((serve({ [`${MG}/?f=json`]: {}, [`${MG}/collections?f=json`]: COLLECTIONS }), (await getCollections(MG)).validation.errors), 'Landing page has no links array'))
       .toBe('landing.data-link');
     expect(await byTitle({ [`${MG}/?f=json`]: { links: [{ rel: 'data', href: `${MG}/other` }] }, [`${MG}/other?f=json`]: { hello: 'world' } }))
-      .toMatchObject({ 'No Collections List': 'collections.list' });
+      .toMatchObject({ 'No collections list': 'collections.list' });
   });
 
   it('says the collections’ hrefs added their path after the collections request’s query', async () => {
     const collection = { id: 'c', links: [], data_queries: { position: { link: { href: `${MG}/collections?f=json/c/position`, rel: 'data' } } } };
     expect(await byTitle({ [`${MG}/?f=json`]: { links: [{ rel: 'data', href: `${MG}/collections` }] }, [`${MG}/collections?f=json`]: { links: [], collections: [collection] } }))
-      .toMatchObject({ 'Hrefs Appended to the Request URL': 'collections.hrefs' });
+      .toMatchObject({ 'Hrefs appended to the request URL': 'collections.hrefs' });
   });
 
   it('says which way a request got no good answer, the conformance’s and the load’s', async () => {
@@ -210,7 +210,8 @@ describe('the load’s own checks', () => {
     const first = async (failingUrl: string, error: Error) => {
       failing(failingUrl, error);
       const { validation } = await getCollections(MG);
-      return checks(validation.errors?.filter(finding => finding.title)).join(', ');
+      // Its collection's fields aside, which have no keywords
+      return checks(validation.errors?.filter(finding => finding.title && !finding.check?.startsWith('fields.'))).join(', ');
     };
     const CONFORMANCE = `${MG}/conformance?f=json`;
     expect(await first(CONFORMANCE, new Error('Blocked by CORS policy'))).toBe('reach.cors');
@@ -340,34 +341,36 @@ describe('a collection’s locations', () => {
 
 describe('a collection’s own document', () => {
   const fields = (collection: object, conformsTo: string[]) => collectionFieldFindings(collection as Collection, conformsTo, '1.1');
+  // The check of the finding of a field, as the JSON spells it
+  const fieldCheck = (found: readonly ValidationError[], field: string) => found.find(finding => finding.field === field)?.check;
 
   it('says which field each finding is of, and which part of the extent (Vedur)', () => {
     const withLevels = copy(vedur) as Json;
     withLevels.extent.vertical = { interval: [['2', '10']], vrs: 'height' };
     const found = fields(withLevels, EDR_1_1);
-    expect(checkOf(found, 'A: ID')).toBe('fields.id');
-    expect(checkOf(found, 'D: KEYWORDS')).toBe('fields.keywords');
-    expect(checks(found.filter(finding => /^[A-Z](\.\d)?: (Spatial|Temporal|Vertical)/.test(finding.message))))
+    expect(fieldCheck(found, 'id')).toBe('fields.id');
+    expect(fieldCheck(found, 'keywords')).toBe('fields.keywords');
+    expect(checks(found.filter(finding => finding.field?.startsWith('extent.'))))
       .toEqual(['fields.extent-spatial', 'fields.extent-temporal', 'fields.extent-vertical']);
-    expect(checkOf(found, 'F: EXTENT')).toBe('fields.extent');
+    expect(fieldCheck(found, 'extent')).toBe('fields.extent');
     for (const name of ['DATA_QUERIES', 'OUTPUT_FORMATS', 'PARAMETER_NAMES'] as const) {
-      expect(found.find(finding => finding.message.includes(`${name}:`))?.check).toBe(FIELD_CHECKS[name]);
+      expect(fieldCheck(found, name.toLowerCase())).toBe(FIELD_CHECKS[name]);
     }
     const flat = copy(vedur) as Json;
     flat.extent.spatial.bbox = [-25, 63, -13, 67];
-    expect(checkOf(fields(flat, EDR_1_1), 'Legacy bbox format')).toBe('fields.extent-bbox');
+    expect(fieldCheck(fields(flat, EDR_1_1), 'extent.spatial.bbox')).toBe('fields.extent-bbox');
   });
 
   it('says so of a map’s links, a catalog’s type and items, and a collection under no standard checked', () => {
     const maps = ['core', 'collection-map', 'tilesets'].map(name => `${OGC}/ogcapi-maps-1/1.0/conf/${name}`);
     const map = fields(polytope.collections[0], maps);
-    expect(checkOf(map, 'MAP:')).toBe('fields.map');
-    expect(checkOf(map, 'MAP TILESETS')).toBe('fields.map-tilesets');
-    expect(checkOf(fields({ ...polytope.collections[0], crs: ['EPSG:4326'] }, maps), 'CRS')).toBe('fields.crs');
+    expect(fieldCheck(map, 'links[rel=map]')).toBe('fields.map');
+    expect(fieldCheck(map, 'links[rel=tilesets-map]')).toBe('fields.map-tilesets');
+    expect(fieldCheck(fields({ ...polytope.collections[0], crs: ['EPSG:4326'] }, maps), 'crs')).toBe('fields.crs');
     const records = [`${OGC}/ogcapi-records-1/1.0/conf/core`, `${OGC}/ogcapi-features-1/1.0/conf/core`];
     const catalog = fields({ id: 'c', itemType: 'record', type: 'Feature', links: [] }, records);
-    expect(checkOf(catalog, 'TYPE')).toBe('fields.type');
-    expect(checkOf(catalog, 'ITEMS')).toBe('fields.items');
+    expect(fieldCheck(catalog, 'type')).toBe('fields.type');
+    expect(fieldCheck(catalog, 'links[rel=items]')).toBe('fields.items');
     expect(checks(fields({ id: 'c', links: [{ href: 'https://a.example/c/coverage', rel: 'http://www.opengis.net/def/rel/ogc/1.0/coverage' }] }, [`${OGC}/ogcapi-features-1/1.0/conf/core`])).slice(0, 1))
       .toEqual(['fields.standard']);
   });

@@ -7,7 +7,7 @@ import { useGeoJsonLayers } from '../contexts/GeoJsonLayerContext';
 import { useMapInteraction } from '../contexts/MapInteractionContext';
 import { useService } from '../contexts/ServiceContext';
 import { locationsSchemaOf, validateQueryResponse } from '../locations/locationsList';
-import { buildBinaryResponse, isBinaryResponse, isRenderableImageType, type BinaryResponse } from '../query/binaryResponse';
+import { buildBinaryResponse, decodeResponseText, isBinaryResponse, isRenderableImageType, type BinaryResponse } from '../query/binaryResponse';
 import { imageUrlOf, releaseImageUrl } from '../query/imageUrl';
 import { notAnImage, readImageBytes, type ImageBytes } from '../query/mapResponse';
 import type { QueryResultValidation } from '../QueryResultValidator';
@@ -158,7 +158,9 @@ export function useQueryResponse(showResponse: () => void) {
 
       // Keep a readable error on Raw, but don't decode a binary error body to look for a message.
       const download = isBinaryResponse(responseType, body, status);
-      const failure = httpFailure(status, download ? null : body);
+      const previewImage = isRenderableImageType(responseType);
+      const responseData = download || previewImage ? null : decodeResponseText(responseType, body);
+      const failure = httpFailure(status, download ? null : responseData ?? body);
       if (failure) setError(failure);
 
       if (download) {
@@ -169,7 +171,7 @@ export function useQueryResponse(showResponse: () => void) {
       }
 
       // An image the pane and map can show: a raster as a blob: URL, anything else as a data: URL (imageUrlOf says why)
-      if (isRenderableImageType(responseType)) {
+      if (previewImage) {
         const shownFrom = imageUrlOf(body, responseType);
         mediaUrlRef.current = shownFrom;
         setImageUrl(shownFrom);
@@ -181,8 +183,8 @@ export function useQueryResponse(showResponse: () => void) {
       }
 
       // Text-ish response: decode the arraybuffer and continue with the existing pipeline.
-      const responseData = new TextDecoder('utf-8').decode(body);
-      setData(responseData);
+      const text = responseData ?? '';
+      setData(text);
 
       // An error's body is shown as it came, but isn't data to check or map
       if (failure) return;
@@ -193,8 +195,8 @@ export function useQueryResponse(showResponse: () => void) {
       try {
         const document = apiDocumentOf(requestUrl, apiUrl);
         validation = document
-          ? await validateApiDocument(document, responseData)
-          : await validateQueryResponse(responseData, responseType, requestUrl, locationsSchemaOf(requestUrl, apiUrl, conformsTo));
+          ? await validateApiDocument(document, text)
+          : await validateQueryResponse(text, responseType, requestUrl, locationsSchemaOf(requestUrl, apiUrl, conformsTo));
       } catch (e) {
         console.error('Query result validation failed:', e);
         // The app's own fault, which leaves the response unchecked rather than with nothing to check it against
@@ -213,7 +215,7 @@ export function useQueryResponse(showResponse: () => void) {
       // but isn't a Feature(Collection).
       if (responseType.includes('json')) {
         try {
-          const geoJsonData = JSON.parse(responseData);
+          const geoJsonData = JSON.parse(text);
 
           if (geoJsonData.type === 'FeatureCollection' || geoJsonData.type === 'Feature') {
             // Generate a title from the URL or use a default

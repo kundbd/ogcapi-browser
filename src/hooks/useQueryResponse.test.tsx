@@ -187,6 +187,36 @@ describe('useQueryResponse: binary responses (NetCDF, GRIB2, GeoTIFF)', () => {
     expect(render().pane.binary).toBeNull();
   });
 
+  it.each(['application/octet-stream', 'image/tiff'])('checks readable HTTP 200 JSON served as %s', async contentType => {
+    const body = '{"type":"Coverage","domain":{}}';
+    const validate = vi.fn(async () => ({ matched: true, schemaName: 'CoverageJSON', errors: [] }));
+    around.validate = validate;
+    await send(contentType, new TextEncoder().encode(body));
+    expect(render().pane).toMatchObject({
+      binary: null, imageUrl: null, data: body, contentType, validationSchemaName: 'CoverageJSON',
+    });
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'application/octet-stream'])('shows a Latin-1 HTTP 400 error with Content-Type %s', async contentType => {
+    const message = 'Ungültiger Parameter: bbox';
+    const bytes = Uint8Array.from(message, char => char.charCodeAt(0));
+    around.respond = () => ({ ...answer(contentType, bytes), status: 400, statusText: 'Bad Request' });
+    await render().fetchQuery(CUBE);
+    expect(render().pane).toMatchObject({ binary: null, imageUrl: null, data: message });
+    expect(render().pane.error).toContain(message);
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it('downloads a PDF signature even when its sampled bytes are text', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.7\n');
+    await send('application/pdf', bytes);
+    const { pane } = render();
+    expect(pane).toMatchObject({ data: null, binary: { format: 'PDF' } });
+    expect(new Uint8Array(await resolveObjectURL(pane.binary!.url)!.arrayBuffer())).toEqual(bytes);
+  });
+
   it('keeps readable UTF-8 error bodies sent as application/octet-stream on the text path', async () => {
     const errorJson = '{"code":"BadRequest","description":"invalid bbox"}';
     around.respond = () => ({

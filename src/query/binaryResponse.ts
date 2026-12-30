@@ -51,23 +51,38 @@ export function isBinaryMediaType(contentType: string): boolean {
   return byType.has(type) || /^(audio|video|font)\//.test(type);
 }
 
-// Look only at the start, for untyped bodies and error messages a server sent with the data's type.
-// In streaming mode a trailing partial character waits for the next block instead of failing the sample.
+// Sample untyped bodies and text sent with a binary type. Single-byte text can be mostly ASCII
+// even when it is not valid UTF-8; streaming avoids rejecting a partial character at the sample boundary.
 function looksLikeText(body: ArrayBuffer): boolean {
   const sample = new Uint8Array(body, 0, Math.min(body.byteLength, 8192));
-  if (sample.some(byte => byte < 32 && byte !== 9 && byte !== 10 && byte !== 13)) return false;
+  if (sample.some(byte => byte < 32 && byte !== 9 && byte !== 10 && byte !== 12 && byte !== 13)) return false;
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(sample, { stream: body.byteLength > sample.length });
     return true;
   } catch {
-    return false;
+    return sample.filter(byte => byte < 128).length >= sample.length * 0.7;
   }
 }
 
 export function isBinaryResponse(contentType: string, body: ArrayBuffer, status: number): boolean {
   if (!body.byteLength || status === 204 || status === 205 || status === 304) return false;
   if (!typeOf(contentType)) return !looksLikeText(body);
-  return isBinaryMediaType(contentType) && (status < 400 || !looksLikeText(body));
+  if (!isBinaryMediaType(contentType)) return false;
+  // Mislabeled text still belongs in Raw and Checks, but a real file signature takes precedence.
+  return !looksLikeText(body) || sniffBinaryFormat(new Uint8Array(body, 0, Math.min(body.byteLength, 16))) !== null;
+}
+
+// Decode text on the fallback path without losing accented characters in single-byte server messages.
+// Keep the existing UTF-8 decoding for explicitly non-binary media types.
+export function decodeResponseText(contentType: string, body: ArrayBuffer): string {
+  if ((!typeOf(contentType) || isBinaryMediaType(contentType)) && looksLikeText(body)) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(body);
+    } catch {
+      return new TextDecoder('iso-8859-1').decode(body);
+    }
+  }
+  return new TextDecoder('utf-8').decode(body);
 }
 
 // File signatures refine the name of a binary response. A word like GRIB alone doesn't make text a file.

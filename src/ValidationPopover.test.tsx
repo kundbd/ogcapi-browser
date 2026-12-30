@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ValidationPopover, { CauseRow, DocumentRow } from './ValidationPopover';
 import { words } from './coverage/cellsTestData';
@@ -7,7 +9,7 @@ import { UNDECLARED } from './SchemaValidator';
 import { causesOf } from './validation/causes';
 import type { CauseFilter } from './validation/causeFilter';
 import { appFault, notChecked } from './validation/severity';
-import { harvestedResult } from './validation/__fixtures__/findings';
+import { checkedSections, DECLARED, harvestedResult } from './validation/__fixtures__/findings';
 import { passedOverFinding, unavailable, WebPageError } from './validation/openapi/loadServiceDescription';
 
 const state = vi.hoisted(() => ({
@@ -19,6 +21,8 @@ const state = vi.hoisted(() => ({
   collections: [] as unknown[],
   // The causes the popover lists when it opens, as pressing a chip or a document's row would leave them
   filter: { severity: null, document: null } as CauseFilter,
+  // A phone's width, where the checks are a sheet over the whole screen
+  phone: false,
 }));
 vi.mock('./contexts/ApiContext', () => ({ useApi: () => ({ conformsTo: state.conformsTo, apiUrl: state.apiUrl, title: state.title }) }));
 vi.mock('./validation/causeFilter', async importOriginal => ({
@@ -31,6 +35,12 @@ vi.mock('./contexts/OpenApiContext', () => ({ useOpenApi: () => state.openApi })
 vi.mock('./contexts/CollectionContext', () => ({ useCollection: () => ({ collections: state.collections }) }));
 // Open, which the server renderer can't make it
 vi.mock('@mui/material/Popover', () => ({ default: ({ children }: { children: unknown }) => <div>{children as never}</div> }));
+vi.mock('@mui/material/Dialog', () => ({ default: ({ children }: { children: unknown }) => <div data-sheet="">{children as never}</div> }));
+vi.mock('@mui/material/useMediaQuery', () => ({ default: () => state.phone }));
+
+// The schemas a load picks come from the app's public directory
+beforeAll(() => vi.stubGlobal('fetch', async (url: string) => new Response(readFileSync(join('public', url), 'utf8'))));
+afterAll(() => vi.unstubAllGlobals());
 
 const RED = 'color:#d32f2f';
 const ORANGE = 'color:#ed6c02';
@@ -181,6 +191,7 @@ describe('ValidationPopover', () => {
     state.openApi = { status: 'none' };
     state.collections = [];
     state.filter = { severity: null, document: null };
+    state.phone = false;
   });
 
   describe('FMI, by cause', () => {
@@ -192,35 +203,72 @@ describe('ValidationPopover', () => {
       state.collections = Array.from({ length: 47 }, (_, i) => ({ id: `c${i}` }));
     });
 
-    it('has the badge count 5 causes, red, where 1,922 findings were found', () => {
+    it('has the badge count 7 causes, red, where 1,962 findings were found', () => {
       const [classes, number] = badgeOf(render(harvestedResult('fmi')));
-      expect(number).toBe('5');
+      expect(number).toBe('7');
       expect(classes).toContain('MuiBadge-colorError');
     });
 
     it('says the count on the shield', () => {
-      expect(render(harvestedResult('fmi'))).toContain('aria-label="Checks of this API: 2 errors · 3 issues"');
+      expect(render(harvestedResult('fmi'))).toContain('aria-label="Checks of this API: 2 errors · 5 issues"');
     });
 
     it('heads the popover with the API’s title, the tally and how many causes from how many findings', () => {
       const text = words(render(harvestedResult('fmi')));
-      expect(text).toMatch(/^5 Checks of FMI Open Data 2 errors 3 issues 5 notes 10 causes from 1,922 findings Landing page/);
+      expect(text).toMatch(/^7 Checks of FMI Open Data 2 errors 5 issues 5 notes 12 causes from 1,962 findings Landing page/);
     });
 
     it('counts each document as the strip does', () => {
       expect(documentsOf(render(harvestedResult('fmi'))))
-        .toMatch(/^Landing page no faults found Conformance no faults found API definition 2 issues Collections 2 errors · 1 issue · 5 notes The API declares/);
+        .toMatch(/^Landing page no faults found Conformance no faults found API definition 2 issues Collections 2 errors · 3 issues · 5 notes The API declares/);
     });
 
     it('lists one row per cause, errors first, then issues, the notes folded under their count', () => {
       const html = render(harvestedResult('fmi'));
-      expect(rowsOf(html)).toEqual(['error', 'error', 'warning', 'warning', 'warning', 'info', 'info', 'info', 'info', 'info']);
+      expect(rowsOf(html)).toEqual(['error', 'error', 'warning', 'warning', 'warning', 'warning', 'warning', 'info', 'info', 'info', 'info', 'info']);
       const text = words(html);
       expect(text).toContain('A number, not a string or null 44 places in 22 collections');
-      expect(text).toContain('No default_output_format 329 places: 7 query types in 47 collections');
-      expect(text).toContain('The API docs mark corridor-height optional; EDR requires it 47 collections');
+      // Its entries' field checks, a cause each across the collections
+      expect(text).toContain('No description 20 collections');
+      expect(text).toContain('No keywords 20 collections');
+      expect(text).toContain('No default_output_format in variables 329 places: 7 query types in 47 collections');
+      // The variables' description apart from the entries', by where it's missing
+      expect(text).toContain('No description in variables 329 places: 7 query types in 47 collections');
+      expect(text).toContain('The API definition marks corridor-height optional; EDR requires it 47 collections');
       expect(html).toMatch(/aria-expanded="false"[^>]*>.*?5 notes/);
-      expect(text.indexOf('5 notes No title')).toBeGreaterThan(text.indexOf('height-units'));
+      expect(text.indexOf('5 notes No title in variables')).toBeGreaterThan(text.indexOf('height-units'));
+    });
+  });
+
+  // The API definition as OpenApiContext reports it once checked, with what it found
+  const checkedDefinition = (result: ValidationResult, version: string): ValidationResult => ({
+    ...result,
+    openApiValidation: { ...result.openApiValidation!, schemaResults: [{ schema: `OpenAPI ${version} schema`, isValid: true }, { schema: 'EDR consistency', isValid: false }] },
+  });
+
+  describe('says under the causes what the API was checked against', () => {
+    beforeEach(() => {
+      state.openApi = { status: 'ready' };
+      state.collections = [{ id: 'a' }];
+    });
+
+    it('FMI: the EDR versions it declares, Common 1 and 2, OpenAPI 3.1 and the definition against the collections', async () => {
+      const html = render(checkedDefinition({ ...harvestedResult('fmi'), ...await checkedSections(DECLARED.fmi) }, '3.1'));
+      expect(words(html)).toMatch(/ Checked against EDR 1\.2 and EDR 1\.0 \(1\.0\.1 corrigendum\), Common 1 and Common 2 \(not yet published\); OpenAPI 3\.1; the API definition against the collections\.$/);
+      expect(html.split('Checked against').length - 1).toBe(1);
+    });
+
+    it('KNMI: EDR 1.0 and Common 2, as its Common 1 class is misspelt', async () => {
+      const html = render(checkedDefinition({ ...harvestedResult('knmi'), ...await checkedSections(DECLARED.knmi) }, '3.1'));
+      expect(words(html)).toMatch(/ Checked against EDR 1\.0 \(1\.0\.1 corrigendum\) and Common 2 \(not yet published\); OpenAPI 3\.1; the API definition against the collections\.$/);
+    });
+
+    it('on a phone too, at the end of the sheet', async () => {
+      state.phone = true;
+      const html = render(checkedDefinition({ ...harvestedResult('knmi'), ...await checkedSections(DECLARED.knmi) }, '3.1'));
+      expect(html).toContain('data-sheet');
+      expect(html.split('Checked against').length - 1).toBe(1);
+      expect(words(html)).toMatch(/ Checked against EDR 1\.0 \(1\.0\.1 corrigendum\) and Common 2 \(not yet published\); OpenAPI 3\.1; the API definition against the collections\.$/);
     });
   });
 
@@ -248,7 +296,7 @@ describe('ValidationPopover', () => {
       const html = filtered({ severity: 'error', document: null });
       expect(rowsOf(html)).toEqual(['error', 'error']);
       expect(count(html, 'aria-pressed="true"')).toBe(1);
-      expect(words(html)).toContain('2 of 10 causes: errors Show all');
+      expect(words(html)).toContain('2 of 12 causes: errors Show all');
     });
 
     it('lists the notes open where they’re the kind chosen', () => {
@@ -261,12 +309,12 @@ describe('ValidationPopover', () => {
     it('lists a document’s causes, its row pressed', () => {
       const html = filtered({ severity: null, document: 'openApi' });
       expect(rowsOf(html)).toEqual(['warning', 'warning']);
-      expect(words(html)).toContain('2 of 10 causes: in API definition Show all');
+      expect(words(html)).toContain('2 of 12 causes: in API definition Show all');
       expect(count(html, 'aria-pressed="true"')).toBe(1);
     });
 
     it('lists what both let through, and says where nothing is', () => {
-      expect(rowsOf(filtered({ severity: 'warning', document: 'collections' }))).toEqual(['warning']);
+      expect(rowsOf(filtered({ severity: 'warning', document: 'collections' }))).toEqual(['warning', 'warning', 'warning']);
       const none = filtered({ severity: 'error', document: 'openApi' });
       expect(rowsOf(none)).toEqual([]);
       expect(words(none)).toContain('No errors in API definition Show all');
@@ -293,10 +341,19 @@ describe('ValidationPopover', () => {
       expect(words(render({ isValid: false, errors: [{ message: 'e', section: 'Collections' }], ...SECTIONS }))).toContain('1 cause from 1 finding · checking…');
     });
 
-    it('none found: no badge, the verified shield, and what was checked', () => {
+    it('MeteoCore: its one cause, 14 collections without keywords, an issue in orange', () => {
       state.openApi = { status: 'ready' };
       state.collections = Array.from({ length: 68 }, (_, i) => ({ id: `c${i}` }));
       const html = render({ ...harvestedResult('meteocore'), openApiValidation: section(true, 'OpenAPI 3.0 schema') });
+      expect(badgeOf(html)).toEqual([expect.stringContaining('MuiBadge-colorWarning'), '1']);
+      expect(rowsOf(html)).toEqual(['warning']);
+      expect(words(html)).toContain('No keywords 14 collections');
+    });
+
+    it('none found: no badge, the verified shield, and what was checked', () => {
+      state.openApi = { status: 'ready' };
+      state.collections = Array.from({ length: 68 }, (_, i) => ({ id: `c${i}` }));
+      const html = render({ isValid: true, errors: null, schemaCount: 1, ...SECTIONS, openApiValidation: section(true, 'OpenAPI 3.0 schema') });
       expect(badgeOf(html)[0]).toContain('MuiBadge-invisible');
       expect(html).toContain('VerifiedUser');
       expect(html).toContain('aria-label="Checks of this API"');
@@ -327,12 +384,15 @@ describe('ValidationPopover', () => {
       expect(documentsOf(html)).toBe('Landing page not checked Conformance not checked Collections not checked '
         + 'The app’s: a fault in this app, not counted against the server Not checked: the app couldn\'t load its schemas. Reload to try again.');
       expect(rowsOf(html)).toEqual(['app']);
+      // Nor that it was checked against anything
+      expect(html).not.toContain('Checked against');
     });
 
-    it('assumed: says which schema it was checked against, and why', () => {
+    it('assumed: says under the causes which schema it was checked against, and why, and counts the causes as issues', () => {
       const assumed = section(false, `OGC API EDR Part 1 v1.1${UNDECLARED}`);
       const html = render({ isValid: false, errors: [{ message: 'x', section: 'Collections', severity: 'warning' }], landingPageValidation: assumed, collectionsValidation: assumed, conformanceValidation: assumed });
-      expect(words(html)).toContain('Checked against OGC API EDR Part 1 v1.1, assumed: the API declares no class the app knows.');
+      expect(words(html)).toMatch(/ X Collections Checked against EDR 1\.1, assumed: the API declares no class the app knows\.$/);
+      expect(badgeOf(html)).toEqual([expect.stringContaining('MuiBadge-colorWarning'), '1']);
     });
 
     it('thousands: separates them, and lists 50 causes before the rest on request', () => {
@@ -345,15 +405,15 @@ describe('ValidationPopover', () => {
     });
 
     it('a load that failed: its cause, as rated, and every document unchecked, the landing page too', () => {
-      const notFound: ValidationError = { title: 'Not Found', check: 'reach.not-found', message: `landing page returned 404. URL: ${API}`, type: 'network', section: 'landing page' };
+      const notFound: ValidationError = { title: 'Not found', check: 'reach.not-found', message: `landing page returned 404. URL: ${API}`, type: 'network', section: 'landing page' };
       const html = render({ isValid: false, errors: [notFound], schemaCount: 0 }, { landingPage: API });
       expect(badgeOf(html)).toEqual([expect.stringContaining('MuiBadge-colorError'), '1']);
       expect(words(html)).toContain('1 cause from 1 finding · the landing page, conformance and the list of collections not checked');
-      expect(documentsOf(html)).toBe(`Landing page 1 error · not checked Conformance not checked Collections not checked Not Found Landing page · Landing page returned 404. URL: ${API}`);
+      expect(documentsOf(html)).toBe(`Landing page 1 error · not checked Conformance not checked Collections not checked Not found Landing page · Landing page returned 404. URL: ${API}`);
     });
 
     it('a landing page with no answer, a note: nothing counted, nothing checked, and no verified shield', () => {
-      const unreachable: ValidationError = { title: 'Connection Failed', check: 'reach.unreachable', message: 'Unable to connect to landing page.', type: 'network', section: 'landing page', severity: 'info' };
+      const unreachable: ValidationError = { title: 'Connection failed', check: 'reach.unreachable', message: 'Unable to connect to landing page.', type: 'network', section: 'landing page', severity: 'info' };
       const html = render({ isValid: false, errors: [unreachable], schemaCount: 0 }, { landingPage: API });
       expect(badgeOf(html)[0]).toContain('MuiBadge-invisible');
       expect(words(html)).toContain('1 note The landing page, conformance and the list of collections not checked Landing page not checked');
@@ -429,8 +489,8 @@ describe('ValidationPopover', () => {
     });
 
     it('counts a link the landing page lacks on the landing page, as the strip does, and leaves a document not asked for unchecked', () => {
-      const html = render({ isValid: false, errors: [{ message: 'No data link', title: 'Collections Link Missing', section: 'data link', check: 'landing.data-link' }], ...SECTIONS }, { landingPage: URLS.landingPage, collections: URLS.collections });
-      expect(documentsOf(html)).toBe('Landing page 1 error Conformance not checked Collections no faults found Collections Link Missing Landing page · No data link');
+      const html = render({ isValid: false, errors: [{ message: 'No data link', title: 'Collections link missing', section: 'data link', check: 'landing.data-link' }], ...SECTIONS }, { landingPage: URLS.landingPage, collections: URLS.collections });
+      expect(documentsOf(html)).toBe('Landing page 1 error Conformance not checked Collections no faults found Collections link missing Landing page · No data link');
       expect(html).toContain(RED);
       expect(html).not.toContain(ORANGE);
     });
