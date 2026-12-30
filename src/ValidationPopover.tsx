@@ -37,10 +37,14 @@ import { causeMessage, causePlaces, causeTitle, placesHere } from './validation/
 import { filterCauses, filterWords, isFiltered, NO_FILTER, toggled, type CauseFilter } from './validation/causeFilter';
 import { checkedAgainst } from './validation/checkedAgainst';
 import CauseDetails, { type DetailsView } from './validation/CauseDetails';
+import PointerText from './validation/PointerText';
 import RuleLinks, { EdrVersionNote } from './RuleLinks';
 import { documentChecks, type FindingDocument } from './overview/apiResources';
+import type { CitedEdr } from './standards';
 
 const MONOSPACE = { fontFamily: 'monospace', fontSize: '0.72rem' } as const;
+// A cause's title takes what its line leaves, and breaks inside a word only where the word is wider than the row
+const TITLE = { flex: '1 1 auto', minWidth: 0, fontWeight: 500, overflowWrap: 'break-word' } as const;
 
 // The documents the checks are of, in the strip's order, and the section that says whether each was checked
 // and what it's called in a sentence
@@ -138,13 +142,15 @@ export function DocumentRow({ label, state, pressed = false, onClick }: { label:
 // One cause: its kind, its title, where its places are, the rules it rests on, and whether several schemas found it or
 // alternatives were folded into it. Opened, its places. The app's own have none, and don't open. Shown for one
 // collection (here), its places there are said out of all, and listed first
-export function CauseRow({ cause, onOpen, defaultOpen = false, view, here }: {
+export function CauseRow({ cause, onOpen, defaultOpen = false, view, here, edr }: {
   cause: Cause;
   // Opens its document in Raw, its places marked; none where the document can't be opened
   onOpen?: (at?: Place) => void;
   defaultOpen?: boolean;
   view?: DetailsView;
   here?: string;
+  // The EDR version its rules are cited in, where it isn't the loaded API's: a response from another API
+  edr?: CitedEdr;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const bodyId = useId();
@@ -160,7 +166,7 @@ export function CauseRow({ cause, onOpen, defaultOpen = false, view, here }: {
   const own = here !== undefined && cause.document === 'collectionEntry';
   const document = !where && !own && (!app || cause.findings.some(finding => finding.section)) ? DOCUMENT_NAMES[cause.document] : undefined;
   const parts: ReactNode[] = [
-    ...(where ? [<Box component="span" key="where" sx={MONOSPACE}>{where}</Box>] : []),
+    ...(where ? [<Box component="span" key="where" sx={MONOSPACE}><PointerText path={where} /></Box>] : []),
     ...(document ? [document] : []),
     ...(message ? [message] : []),
   ];
@@ -170,15 +176,12 @@ export function CauseRow({ cause, onOpen, defaultOpen = false, view, here }: {
     ...(cause.folded > 0 ? [`${cause.folded.toLocaleString('en')} folded in`] : []),
   ];
   const toggle = app ? undefined : () => setOpen(!open);
-  // On a phone, and in the Request pane, narrower than the popover, the places go under the title; beside it elsewhere
-  const narrowOr = <T,>(narrow: T, wide: T) => (here !== undefined ? narrow : { xs: narrow, sm: wide });
   return (
     <Box component="li" data-severity={cause.severity} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-      {/* The whole row opens it, and its title is the button that says so, for the keyboard. On a phone the places go
-          under the title */}
+      {/* The whole row opens it, and its title is the button that says so, for the keyboard */}
       <Box onClick={toggle} sx={{
         display: 'grid',
-        gridTemplateColumns: narrowOr('16px 18px minmax(0, 1fr)', '16px 18px minmax(0, 1fr) fit-content(50%)'),
+        gridTemplateColumns: '16px 18px minmax(0, 1fr)',
         columnGap: 0.75, rowGap: 0.25, alignItems: 'baseline', pl: 1, pr: 2, py: 0.75,
         ...(toggle && { cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }),
       }}>
@@ -186,30 +189,34 @@ export function CauseRow({ cause, onOpen, defaultOpen = false, view, here }: {
           {!app && <ChevronRightIcon sx={{ fontSize: 16, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.1s' }} />}
         </Box>
         <Box component="span" sx={{ fontSize: '1rem', display: 'inline-flex', alignSelf: 'start', pt: '1px' }}>{SEVERITY_ICON[cause.severity]}</Box>
-        {app ? (
-          <Typography variant="body2" component="span" sx={{ fontWeight: 500, minWidth: 0, overflowWrap: 'break-word', color: 'text.secondary' }}>
-            {causeTitle(cause)}
-          </Typography>
-        ) : (
-          <ButtonBase disableRipple aria-expanded={open} aria-controls={bodyId} onClick={event => { event.stopPropagation(); toggle?.(); }} sx={{
-            typography: 'body2', fontWeight: 500, display: 'block', textAlign: 'left', minWidth: 0, overflowWrap: 'break-word',
-            '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
-          }}>
-            {causeTitle(cause)}
-          </ButtonBase>
-        )}
-        {/* A pointer breaks where it must; beside the title, the words after their colon first, each part whole where it fits */}
-        <Typography variant="caption" component="span" sx={{
-          color: 'text.secondary', gridColumn: narrowOr('3', 'auto'), textAlign: narrowOr('left', 'right'), minWidth: 0, overflowWrap: 'anywhere',
-          ...(pointer && MONOSPACE),
-        }}>
-          {pointer ? places : places.split(/(?<=:) /).map((part, index) => (
-            <React.Fragment key={part}>{index > 0 && ' '}<Box component="span" sx={{ display: narrowOr('inline', 'inline-block') }}>{part}</Box></React.Fragment>
-          ))}
-        </Typography>
-        <Typography variant="caption" component="span" sx={{ gridColumn: narrowOr('3', '3 / 5'), color: 'text.secondary', minWidth: 0, overflowWrap: 'anywhere' }}>
+        {/* The places beside the title where both fit on its line, and under it where they don't, however wide the row
+            is: so the title is never squeezed into breaking inside a word, only where a word is wider than the row */}
+        <Box component="span" data-title-and-places sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 1.5, rowGap: 0.25, minWidth: 0 }}>
+          {app ? (
+            <Typography variant="body2" component="span" sx={{ ...TITLE, color: 'text.secondary' }}>
+              {causeTitle(cause)}
+            </Typography>
+          ) : (
+            <ButtonBase disableRipple aria-expanded={open} aria-controls={bodyId} onClick={event => { event.stopPropagation(); toggle?.(); }} sx={{
+              ...TITLE, typography: 'body2', fontWeight: 500, display: 'block', textAlign: 'left',
+              '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+            }}>
+              {causeTitle(cause)}
+            </ButtonBase>
+          )}
+          {/* A pointer breaks after a /, and inside a segment only where one is wider than the row; the words after their
+              colon first, each part whole where it fits */}
+          {places && (
+            <Typography variant="caption" component="span" sx={{ color: 'text.secondary', flex: '0 1 auto', minWidth: 0, overflowWrap: 'anywhere', ...(pointer && MONOSPACE) }}>
+              {pointer ? <PointerText path={places} /> : places.split(/(?<=:) /).map((part, index) => (
+                <React.Fragment key={part}>{index > 0 && ' '}<Box component="span" sx={{ display: 'inline-block' }}>{part}</Box></React.Fragment>
+              ))}
+            </Typography>
+          )}
+        </Box>
+        <Typography variant="caption" component="span" sx={{ gridColumn: '3', color: 'text.secondary', minWidth: 0, overflowWrap: 'anywhere' }}>
           {parts.flatMap((part, index) => (index > 0 ? [' · ', part] : [part]))}
-          <RuleLinks rule={cause.rules} declared />
+          <RuleLinks rule={cause.rules} declared edr={edr} />
           {also.map((word, index) => <React.Fragment key={word}>{parts.length > 0 || index > 0 ? ' · ' : ''}{word}</React.Fragment>)}
         </Typography>
       </Box>
@@ -223,19 +230,29 @@ export function CauseRow({ cause, onOpen, defaultOpen = false, view, here }: {
 }
 
 // Causes as rows, the first so many of them, and the rest on request
-function CauseList({ causes, openerOf }: { causes: readonly Cause[]; openerOf: CauseOpener }) {
+export function CauseList({ causes, openerOf, edr }: { causes: readonly Cause[]; openerOf: CauseOpener; edr?: CitedEdr }) {
   const [all, setAll] = useState(false);
   const shown = all ? causes : causes.slice(0, FIRST_SHOWN);
   return (
     <>
       <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-        {shown.map(cause => <CauseRow key={cause.key} cause={cause} onOpen={openerOf(cause)} />)}
+        {shown.map(cause => <CauseRow key={cause.key} cause={cause} onOpen={openerOf(cause)} edr={edr} />)}
       </Box>
       {shown.length < causes.length && (
         <Button size="small" onClick={() => setAll(true)} sx={{ mx: 1.5, my: 0.5 }}>
           Show {(causes.length - shown.length).toLocaleString('en')} more causes
         </Button>
       )}
+    </>
+  );
+}
+
+// The notes' heading, which a folded group of them goes under
+export function NotesHeading({ count }: { count: number }) {
+  return (
+    <>
+      <Typography variant="body2" component="span">Notes</Typography>
+      <CountChip count={count} word="note" colour="info" />
     </>
   );
 }
@@ -248,7 +265,7 @@ export function Folded({ heading, children }: { heading: ReactNode; children: Re
       <ButtonBase
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        sx={{ display: 'flex', width: '100%', justifyContent: 'flex-start', gap: 0.75, px: 1.5, py: 0.75, borderBottom: 1, borderColor: 'divider', '&:hover': { bgcolor: 'action.hover' } }}
+        sx={{ display: 'flex', alignItems: 'center', width: '100%', justifyContent: 'flex-start', gap: 0.75, px: 1.5, py: 0.75, borderBottom: 1, borderColor: 'divider', '&:hover': { bgcolor: 'action.hover' } }}
       >
         <ChevronRightIcon sx={{ fontSize: 18, color: 'text.secondary', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.1s' }} />
         {heading}
@@ -386,7 +403,7 @@ const ValidationPopover: React.FC = () => {
       <EdrVersionNote rules={causes.map(cause => cause.rules)} declared sx={{ px: 2, pt: 1, mb: 0 }} />
       {problems.length > 0 && <CauseList causes={problems} openerOf={openerOf} />}
       {notes.length > 0 && (filter.severity === 'info' ? <CauseList causes={notes} openerOf={openerOf} /> : (
-        <Folded heading={<CountChip count={notes.length} word="note" colour="info" />}>
+        <Folded heading={<NotesHeading count={notes.length} />}>
           <CauseList causes={notes} openerOf={openerOf} />
         </Folded>
       ))}

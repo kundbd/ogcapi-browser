@@ -195,7 +195,7 @@ export function useQueryResponse(showResponse: () => void) {
       try {
         const document = apiDocumentOf(requestUrl, apiUrl);
         validation = document
-          ? await validateApiDocument(document, text)
+          ? await validateApiDocument(document, text, conformsTo)
           : await validateQueryResponse(text, responseType, requestUrl, locationsSchemaOf(requestUrl, apiUrl, conformsTo));
       } catch (e) {
         console.error('Query result validation failed:', e);
